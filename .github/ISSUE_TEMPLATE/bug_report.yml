@@ -1,0 +1,39 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please **never paste Slack tokens** (`xoxb-…`, `xapp-…`) or pairing codes here.
+        Security problems go to the private report in the Security tab instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `cc-on-slack doctor`
+      description: It never prints tokens. Remove the workspace name if you prefer.
+      render: json
+  - type: textarea
+    id: log
+    attributes:
+      label: Relevant lines from `~/.cc-on-slack/daemon.log`
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "`cc-on-slack version`, `bun --version`, Claude Code version, OS"
+    validations:
+      required: true
+  - type: dropdown
+    id: plan
+    attributes:
+      label: Slack plan
+      options: [Free, Pro, Business+, Enterprise Grid, Not sure]
