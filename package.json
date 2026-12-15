@@ -1,0 +1,41 @@
+{
+  "name": "cc-on-slack",
+  "version": "0.2.0",
+  "description": "Drive your Claude Code sessions from a Slack DM: each message wakes only the session it is addressed to, and the answer comes back in the thread.",
+  "license": "MIT",
+  "author": "nexiouscaliver",
+  "homepage": "https://github.com/nexiouscaliver/CC-on-Slack#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nexiouscaliver/CC-on-Slack.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nexiouscaliver/CC-on-Slack/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "claude-code-plugin",
+    "slack",
+    "slack-bot",
+    "socket-mode",
+    "remote-control",
+    "developer-tools"
+  ],
+  "type": "module",
+  "private": true,
+  "bin": {
+    "cc-on-slack": "bin/cc-on-slack"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun test"
+  },
+  "engines": {
+    "bun": ">=1.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "typescript": "^5.6.0"
+  }
+}
