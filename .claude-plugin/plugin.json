@@ -1,0 +1,14 @@
+{
+  "name": "cc-on-slack",
+  "displayName": "CC on Slack",
+  "version": "0.2.0",
+  "description": "Drive your Claude Code sessions from a Slack DM. Each message wakes only the session it is addressed to; the answer comes back in the thread.",
+  "author": {
+    "name": "nexiouscaliver",
+    "url": "https://github.com/nexiouscaliver"
+  },
+  "homepage": "https://github.com/nexiouscaliver/CC-on-Slack",
+  "repository": "https://github.com/nexiouscaliver/CC-on-Slack",
+  "license": "MIT",
+  "keywords": ["slack", "remote", "inbox", "socket-mode", "notifications"]
+}

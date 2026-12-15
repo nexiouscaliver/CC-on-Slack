@@ -1,0 +1,15 @@
+{
+  "name": "cc-on-slack",
+  "description": "CC on Slack: drive your Claude Code sessions from a Slack DM.",
+  "owner": {
+    "name": "nexiouscaliver",
+    "url": "https://github.com/nexiouscaliver"
+  },
+  "plugins": [
+    {
+      "name": "cc-on-slack",
+      "source": "./",
+      "description": "Drive your Claude Code sessions from a Slack DM. Each message wakes only the session it is addressed to; the answer comes back in the thread."
+    }
+  ]
+}
