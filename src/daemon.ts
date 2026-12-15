@@ -1,0 +1,204 @@
+import { spawn } from "node:child_process";
+import { openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { decideAccess, isPersonDm, issuePairing, type SlackMessageEvent } from "./access.ts";
+import { loadConfig, saveConfig } from "./config.ts";
+import { ensureDir, pidAlive } from "./fsutil.ts";
+import { paths, stateDir } from "./paths.ts";
+import { allListeners, isLive, type Listener } from "./registry.ts";
+import { route } from "./router.ts";
+import { getToken } from "./secrets.ts";
+import { Slack, isFatal, messageLink } from "./slack.ts";
+import { SocketModeClient } from "./socket.ts";
+import { appendEvent } from "./spool.ts";
+
+const IDLE_EXIT_MS = 15 * 60_000;
+const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
+
+function log(line: string): void {
+  console.log(`${new Date().toISOString()} ${line}`);
+}
+
+export function daemonPid(): number | undefined {
+  try {
+    const pid = Number(readFileSync(paths.daemonPid, "utf8").trim());
+    return pidAlive(pid) ? pid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Start the daemon in the background unless one already runs. */
+export function ensureDaemon(): string {
+  const pid = daemonPid();
+  if (pid) return `running (pid ${pid})`;
+  ensureDir(stateDir());
+  const out = openSync(paths.daemonLog, "a", 0o600);
+  const child = spawn(process.execPath, [CLI, "daemon"], { detached: true, stdio: ["ignore", out, out] });
+  child.unref();
+  return `started (pid ${child.pid})`;
+}
+
+export function stopDaemon(): boolean {
+  const pid = daemonPid();
+  if (!pid) return false;
+  process.kill(pid, "SIGTERM");
+  return true;
+}
+
+function listOf(candidates: Listener[]): string {
+  return candidates.map((l) => `• \`${l.handle}:\` ${l.title}`).join("\n");
+}
+
+const HELP = [
+  "*CC on Slack*: send a task to one of your Claude Code sessions.",
+  "• `name: task` goes to the session whose name starts with `name`.",
+  "• With one session listening, you can skip the name.",
+  "• Reply in a thread to continue with the same session.",
+  "• `sessions` lists who is listening. `help` shows this.",
+].join("\n");
+
+export async function runDaemon(): Promise<void> {
+  const existing = daemonPid();
+  if (existing && existing !== process.pid) {
+    log(`another daemon runs (pid ${existing}); exiting`);
+    return;
+  }
+  ensureDir(stateDir());
+  writeFileSync(paths.daemonPid, String(process.pid), { mode: 0o600 });
+  const cleanup = () => {
+    try {
+      if (readFileSync(paths.daemonPid, "utf8").trim() === String(process.pid)) unlinkSync(paths.daemonPid);
+    } catch {
+      // already gone
+    }
+  };
+  process.on("exit", cleanup);
+  process.on("SIGTERM", () => process.exit(0));
+  process.on("SIGINT", () => process.exit(0));
+
+  const botToken = getToken("bot");
+  const appToken = getToken("app");
+  if (!botToken || !appToken) {
+    log(`missing ${!botToken ? "bot" : "app"} token; run \`cc-on-slack setup\``);
+    process.exit(1);
+  }
+  const bot = new Slack(botToken);
+  const app = new Slack(appToken);
+
+  try {
+    const me = await bot.authTest();
+    const cfg = loadConfig();
+    saveConfig({ ...cfg, botUserId: me.user_id, team: { id: me.team_id, name: me.team, url: me.url } });
+    log(`bot ${me.user_id} in ${me.team}`);
+  } catch (err) {
+    log(`auth.test failed: ${(err as Error).message}`);
+    if (isFatal(err)) process.exit(1);
+  }
+
+  const onEvent = createMessageHandler(bot, log);
+  const socket = new SocketModeClient(app, { onEvent, log });
+
+  let lastLive = Date.now();
+  const idle = setInterval(() => {
+    if (allListeners().some((l) => isLive(l))) lastLive = Date.now();
+    else if (Date.now() - lastLive > IDLE_EXIT_MS) {
+      log("no live listener for 15 minutes; exiting");
+      socket.stop();
+      clearInterval(idle);
+      process.exit(0);
+    }
+  }, 30_000);
+
+  log("daemon up");
+  try {
+    await socket.start();
+  } catch (err) {
+    log(`socket stopped: ${(err as Error).message}`);
+    process.exit(1);
+  }
+}
+
+/** What the message handler needs from Slack; a fake in tests. */
+export interface BotPort {
+  postMarkdown(channel: string, markdown: string, threadTs?: string): Promise<unknown>;
+  react(channel: string, ts: string, name: string): Promise<void>;
+}
+
+/**
+ * Handle one Socket Mode event: access check, pairing, `help`/`sessions`,
+ * then routing to exactly one session's spool. Reads config and listeners
+ * fresh each time, so CLI changes apply without a restart.
+ */
+export function createMessageHandler(bot: BotPort, log: (line: string) => void) {
+  const seen = new Set<string>(); // Slack may redeliver an event; handle each ts once
+
+  return async (raw: Record<string, unknown>): Promise<void> => {
+    const ev = raw as unknown as SlackMessageEvent;
+    let cfg = loadConfig();
+    if (!isPersonDm(ev, cfg.botUserId) || !ev.user) return;
+    if (seen.has(ev.ts)) return;
+    seen.add(ev.ts);
+    if (seen.size > 1000) seen.delete(seen.values().next().value as string);
+
+    const access = decideAccess(ev.user, cfg);
+    if (access === "ignore") {
+      log(`${ev.ts} ignored: ${ev.user} is not on the allowlist`);
+      return;
+    }
+    if (access === "offer-pairing") {
+      const r = issuePairing(cfg, ev.user, ev.channel);
+      saveConfig(r.cfg);
+      await bot.postMarkdown(
+        ev.channel,
+        [
+          "🔐 **This bot is not paired with you yet.**",
+          `On the computer that runs Claude Code, run \`cc-on-slack pair ${r.code}\``,
+          `(or \`/cc-on-slack:access pair ${r.code}\` inside a session). The code expires in 10 minutes.`,
+        ].join("\n"),
+        ev.ts,
+      );
+      log(`${ev.ts} pairing code ${r.reused ? "re-sent" : "issued"} to ${ev.user}`);
+      return;
+    }
+
+    const text = (ev.text ?? "").trim();
+    const live = allListeners().filter((l) => isLive(l));
+    const word = text.toLowerCase();
+    if (!ev.thread_ts && (word === "help" || word === "sessions")) {
+      const body =
+        word === "help"
+          ? HELP
+          : live.length
+            ? `**Listening now:**\n${listOf(live)}`
+            : "📭 No session is listening. Run `/cc-on-slack:inbox` in a Claude Code session.";
+      await bot.postMarkdown(ev.channel, body, ev.ts);
+      return;
+    }
+
+    const r = route(text, ev.thread_ts, live);
+    const replyTs = ev.thread_ts ?? ev.ts;
+    if (r.kind === "deliver") {
+      cfg = loadConfig();
+      appendEvent({
+        to: r.to.sessionId,
+        handle: r.to.handle,
+        channel: ev.channel,
+        ts: ev.ts,
+        threadTs: replyTs,
+        text: r.body,
+        link: messageLink(cfg.team?.url, ev.channel, ev.ts),
+        files: ev.files?.map((f) => ({ id: f.id, name: f.name })),
+      });
+      await bot.react(ev.channel, ev.ts, "eyes").catch((err) => log(`react: ${(err as Error).message}`));
+      log(`${ev.ts} -> ${r.to.handle}`);
+      return;
+    }
+    const note =
+      r.kind === "nobody"
+        ? "📭 No session is listening. Run `/cc-on-slack:inbox` in a Claude Code session, then send it again."
+        : `⚠️ **Which session?** Start the message with one of:\n${listOf(r.candidates)}`;
+    await bot.postMarkdown(ev.channel, note, replyTs);
+    log(`${ev.ts} not delivered: ${r.kind}`);
+  };
+}

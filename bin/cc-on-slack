@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# CC on Slack command-line entry. Needs Bun (https://bun.sh).
+set -euo pipefail
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  [[ "$src" != /* ]] && src="$dir/$src"
+done
+root="$(cd -P "$(dirname "$src")/.." && pwd)"
+if ! command -v bun >/dev/null 2>&1; then
+  echo "cc-on-slack: Bun is required. Install it from https://bun.sh" >&2
+  exit 127
+fi
+exec bun "$root/src/cli.ts" "$@"

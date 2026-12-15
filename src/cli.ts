@@ -1,0 +1,313 @@
+#!/usr/bin/env bun
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { confirmPairing } from "./access.ts";
+import { loadConfig, saveConfig } from "./config.ts";
+import { daemonPid, ensureDaemon, runDaemon, stopDaemon } from "./daemon.ts";
+import { pidAlive } from "./fsutil.ts";
+import { paths } from "./paths.ts";
+import {
+  allListeners,
+  isLive,
+  loadListener,
+  removeListener,
+  saveListener,
+  touchThread,
+  type Listener,
+} from "./registry.ts";
+import { getToken, storeToken, tokenEnvNames, tokenSource, validateToken, type TokenKind } from "./secrets.ts";
+import { Slack } from "./slack.ts";
+import { slugify, resolveTitle } from "./titles.ts";
+import { runWatcher } from "./watch.ts";
+
+const VERSION = "0.2.0";
+const MANIFEST = fileURLToPath(new URL("../slack-app-manifest.yaml", import.meta.url));
+
+function die(msg: string, code = 1): never {
+  process.stderr.write(`cc-on-slack: ${msg}\n`);
+  process.exit(code);
+}
+
+function sessionId(): string {
+  const sid = process.env.CLAUDE_CODE_SESSION_ID;
+  if (!sid) die("CLAUDE_CODE_SESSION_ID is not set: run this from a Claude Code session", 3);
+  return sid;
+}
+
+function out(value: unknown): void {
+  process.stdout.write(typeof value === "string" ? `${value}\n` : `${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function readStdin(): Promise<string> {
+  return (await Bun.stdin.text()).trim();
+}
+
+function botClient(): Slack {
+  const token = getToken("bot");
+  if (!token) die("no bot token; run `cc-on-slack setup`");
+  return new Slack(token);
+}
+
+function whoami(nameArgs: string[]) {
+  const sid = sessionId();
+  const resolved = nameArgs.length
+    ? { title: nameArgs.join(" "), source: "typed" as const }
+    : resolveTitle(sid);
+  let handle = slugify(resolved.title) || "session";
+  const clash = allListeners().some((l) => l.handle === handle && l.sessionId !== sid && isLive(l));
+  if (clash) handle = `${handle.slice(0, 35)}-${sid.slice(0, 4)}`;
+  return { sessionId: sid, handle, title: resolved.title, source: resolved.source, cwd: process.cwd() };
+}
+
+const commands: Record<string, (args: string[]) => Promise<void> | void> = {
+  version: () => out(VERSION),
+
+  whoami: (args) => out(whoami(args)),
+
+  /** Register this session as a listener and make sure the daemon runs. */
+  start: (args) => {
+    const me = whoami(args);
+    const prev = loadListener(me.sessionId);
+    const spoolOffset = (() => {
+      try {
+        return readFileSync(paths.spool).length;
+      } catch {
+        return 0;
+      }
+    })();
+    const listener: Listener = {
+      sessionId: me.sessionId,
+      handle: me.handle,
+      title: me.title,
+      cwd: me.cwd,
+      startedAt: Date.now(),
+      lastSeen: Date.now(),
+      watcherPid: prev?.watcherPid && pidAlive(prev.watcherPid) ? prev.watcherPid : null,
+      spoolOffset,
+      deliveredTs: 0,
+      threads: {},
+      handled: 0,
+    };
+    saveListener(listener);
+    const missing = (["bot", "app"] as TokenKind[]).filter((k) => !getToken(k));
+    out({
+      handle: me.handle,
+      title: me.title,
+      titleSource: me.source,
+      cwd: me.cwd,
+      daemon: missing.length ? `not started: missing ${missing.join(" and ")} token` : ensureDaemon(),
+      watcher: listener.watcherPid ? "running" : "none",
+    });
+  },
+
+  /** Exit 0 once a live watcher serves this session, 1 after <seconds>. */
+  "wait-watcher": async (args) => {
+    const sid = sessionId();
+    const deadline = Date.now() + Number(args[0] ?? "5") * 1000;
+    while (Date.now() < deadline) {
+      const l = loadListener(sid);
+      if (l?.watcherPid && pidAlive(l.watcherPid)) {
+        out(`watcher running (pid ${l.watcherPid})`);
+        return;
+      }
+      await Bun.sleep(250);
+    }
+    out("no watcher");
+    process.exit(1);
+  },
+
+  watch: async () => {
+    const sid = process.env.CLAUDE_CODE_SESSION_ID;
+    if (!sid) die("no session id in this environment; arm the watcher with the Monitor tool instead", 3);
+    await runWatcher(sid);
+  },
+
+  /** Post markdown from stdin as a thread reply; follow-ups in that thread come back here. */
+  reply: async (args) => {
+    const [channel, threadTs] = args;
+    if (!channel || !threadTs) die("usage: cc-on-slack reply <channel> <thread_ts>  (markdown on stdin)", 2);
+    const text = await readStdin();
+    if (!text) die("nothing on stdin", 2);
+    const ts = await botClient().postMarkdown(channel, text, threadTs);
+    const sid = process.env.CLAUDE_CODE_SESSION_ID;
+    const l = sid ? loadListener(sid) : undefined;
+    if (l) saveListener(touchThread(l, threadTs));
+    out({ ok: true, ts });
+  },
+
+  react: async (args) => {
+    const [channel, ts, emoji] = args;
+    if (!channel || !ts || !emoji) die("usage: cc-on-slack react <channel> <ts> <emoji>", 2);
+    await botClient().react(channel, ts, emoji.replace(/:/g, ""));
+    out({ ok: true });
+  },
+
+  upload: async (args) => {
+    const [channel, threadTs, file, ...comment] = args;
+    if (!channel || !threadTs || !file) die("usage: cc-on-slack upload <channel> <thread_ts> <file> [comment]", 2);
+    await botClient().upload(channel, file, threadTs, comment.join(" ") || undefined);
+    out({ ok: true });
+  },
+
+  /** Count one finished task (shown by `status`). */
+  done: () => {
+    const l = loadListener(sessionId());
+    if (l) saveListener({ ...l, handled: l.handled + 1 });
+    out({ ok: true });
+  },
+
+  stop: () => {
+    out(removeListener(sessionId()) ? "stopped" : "this session was not listening");
+  },
+
+  forget: (args) => {
+    const handle = args[0] ?? die("usage: cc-on-slack forget <handle>", 2);
+    const gone = allListeners().filter((l) => l.handle === handle);
+    for (const l of gone) removeListener(l.sessionId);
+    out(`forgot ${gone.length}`);
+  },
+
+  status: () => {
+    const sid = process.env.CLAUDE_CODE_SESSION_ID;
+    const pid = daemonPid();
+    const cfg = loadConfig();
+    out({
+      version: VERSION,
+      daemon: pid ? `running (pid ${pid})` : "stopped",
+      workspace: cfg.team?.name,
+      access: { policy: cfg.policy, allowed: cfg.allowlist.length, pendingCodes: cfg.pending.length },
+      tokens: { bot: tokenSource("bot"), app: tokenSource("app") },
+      listeners: allListeners().map((l) => ({
+        handle: l.handle,
+        title: l.title,
+        cwd: l.cwd,
+        state: isLive(l) ? "live" : `stale ${Math.round((Date.now() - l.lastSeen) / 60_000)}m`,
+        watcher: l.watcherPid && pidAlive(l.watcherPid) ? "running" : "none",
+        handled: l.handled,
+        thisSession: l.sessionId === sid,
+      })),
+    });
+  },
+
+  pair: (args) => {
+    const code = args[0] ?? die("usage: cc-on-slack pair <code>", 2);
+    const r = confirmPairing(loadConfig(), code);
+    if (!r.ok) die(r.reason);
+    saveConfig(r.cfg);
+    out({ ok: true, paired: r.userId, policy: r.cfg.policy });
+  },
+
+  access: (args) => {
+    const [sub, value] = args;
+    const cfg = loadConfig();
+    if (!sub) return out({ policy: cfg.policy, allowlist: cfg.allowlist, pending: cfg.pending.length });
+    if (sub === "allow" && value) {
+      saveConfig({ ...cfg, allowlist: [...new Set([...cfg.allowlist, value])] });
+      return out(`allowed ${value}`);
+    }
+    if (sub === "revoke" && value) {
+      saveConfig({ ...cfg, allowlist: cfg.allowlist.filter((u) => u !== value) });
+      return out(`revoked ${value}`);
+    }
+    if (sub === "pairing" && (value === "on" || value === "off")) {
+      saveConfig({ ...cfg, policy: value === "on" ? "pairing" : "allowlist", pending: value === "on" ? cfg.pending : [] });
+      return out(`pairing ${value}`);
+    }
+    die("usage: cc-on-slack access [allow <user_id> | revoke <user_id> | pairing on|off]", 2);
+  },
+
+  manifest: () => out(readFileSync(MANIFEST, "utf8").trimEnd()),
+
+  /** Store a token read from stdin: `cc-on-slack set-token bot` then paste. */
+  "set-token": async (args) => {
+    const kind = args[0] as TokenKind;
+    if (kind !== "bot" && kind !== "app") die("usage: cc-on-slack set-token bot|app  (token on stdin)", 2);
+    if (process.stdin.isTTY) process.stderr.write(`Paste the ${kind} token, then press Enter and Ctrl-D:\n`);
+    const value = await readStdin();
+    const problem = validateToken(kind, value);
+    if (problem) die(problem, 2);
+    out(`stored the ${kind} token in the ${storeToken(kind, value)}`);
+  },
+
+  /** Check tokens, scopes, workspace and daemon; print what to fix. */
+  doctor: async () => {
+    const report: Record<string, unknown> = { version: VERSION, bun: Bun.version };
+    for (const kind of ["bot", "app"] as TokenKind[]) {
+      report[`${kind}Token`] = tokenSource(kind);
+    }
+    const bot = getToken("bot");
+    if (bot) {
+      try {
+        const me = await new Slack(bot).authTest();
+        report.workspace = `${me.team} (${me.url})`;
+        report.botUser = me.user_id;
+      } catch (err) {
+        report.botCheck = `failed: ${(err as Error).message}`;
+      }
+    }
+    const app = getToken("app");
+    if (app) {
+      try {
+        await new Slack(app).call("apps.connections.open");
+        report.socketMode = "ok";
+      } catch (err) {
+        report.socketMode = `failed: ${(err as Error).message}`;
+      }
+    }
+    const pid = daemonPid();
+    report.daemon = pid ? `running (pid ${pid})` : "stopped";
+    const cfg = loadConfig();
+    report.access = `${cfg.policy}, ${cfg.allowlist.length} allowed`;
+    const fixes: string[] = [];
+    if (!bot) fixes.push(`bot token missing: \`cc-on-slack set-token bot\` or ${tokenEnvNames.bot}`);
+    if (!app) fixes.push(`app token missing: \`cc-on-slack set-token app\` or ${tokenEnvNames.app}`);
+    if (String(report.socketMode ?? "").startsWith("failed")) fixes.push("enable Socket Mode and use an app-level token with connections:write");
+    if (cfg.allowlist.length === 0) fixes.push("nobody is paired yet: DM the bot, then run `cc-on-slack pair <code>`");
+    report.fixes = fixes.length ? fixes : ["none"];
+    out(report);
+  },
+
+  daemon: async (args) => {
+    const sub = args[0];
+    if (sub === "stop") return out(stopDaemon() ? "stopped" : "not running");
+    if (sub === "restart") {
+      stopDaemon();
+      await Bun.sleep(500);
+      return out(ensureDaemon());
+    }
+    if (sub === "status") {
+      const pid = daemonPid();
+      return out(pid ? `running (pid ${pid})` : "stopped");
+    }
+    await runDaemon(); // foreground
+  },
+
+  help: () =>
+    out(`cc-on-slack ${VERSION}: drive Claude Code sessions from a Slack DM
+
+Session commands (run inside a Claude Code session):
+  start [name]                 listen in this session (default name: the session title)
+  watch                        stream this session's messages (run under Monitor)
+  wait-watcher [seconds]       exit 0 once a watcher serves this session
+  reply <channel> <thread_ts>  post markdown from stdin as a thread reply
+  react <channel> <ts> <emoji> add a reaction
+  upload <channel> <thread_ts> <file> [comment]
+  done                         count a finished task
+  stop                         stop listening in this session
+
+Machine commands:
+  status | doctor | manifest | version
+  set-token bot|app            store a token read from stdin
+  pair <code>                  confirm a pairing code a Slack user received
+  access [allow|revoke <user_id> | pairing on|off]
+  forget <handle>              remove a stale listener
+  daemon [stop|restart|status] run (foreground) or manage the daemon`),
+};
+
+const [cmd = "help", ...rest] = process.argv.slice(2);
+const fn = commands[cmd] ?? commands.help!;
+try {
+  await fn(rest);
+} catch (err) {
+  die((err as Error).message);
+}

@@ -1,0 +1,31 @@
+# Slack app manifest for CC on Slack.
+# Create the app at https://api.slack.com/apps -> Create New App -> From a manifest,
+# pick your workspace, and paste this file. Works on free and paid workspaces.
+display_information:
+  name: CC on Slack
+  description: Send tasks to your Claude Code sessions and get the answers back in the thread.
+  background_color: "#1f2937"
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: CC on Slack
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write # reply in the DM
+      - im:history # read messages people send to the bot
+      - reactions:write # 👀 / ✅ on your messages
+      - files:write # attach reports and files to replies
+settings:
+  event_subscriptions:
+    bot_events:
+      - message.im
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

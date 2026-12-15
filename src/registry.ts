@@ -1,0 +1,72 @@
+import { readdirSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import { pidAlive, readJson, writeJson } from "./fsutil.ts";
+import { paths } from "./paths.ts";
+
+/** One Claude Code session that listens to the inbox. */
+export interface Listener {
+  sessionId: string;
+  handle: string;
+  title: string;
+  cwd: string;
+  startedAt: number; // epoch ms
+  lastSeen: number; // epoch ms, refreshed by the watcher
+  watcherPid: number | null;
+  spoolOffset: number;
+  deliveredTs: number; // newest Slack ts printed, guards replays
+  /** Threads this session answered in: thread ts -> last touched (epoch ms). */
+  threads: Record<string, number>;
+  handled: number;
+}
+
+export const LIVE_MS = 5 * 60_000;
+export const THREAD_TTL_MS = 2 * 60 * 60_000;
+const MAX_THREADS = 20;
+
+function file(sessionId: string): string {
+  const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, "");
+  return join(paths.listeners, `${safe}.json`);
+}
+
+export function loadListener(sessionId: string): Listener | undefined {
+  return readJson<Listener>(file(sessionId));
+}
+
+export function saveListener(l: Listener): void {
+  writeJson(file(l.sessionId), l);
+}
+
+export function removeListener(sessionId: string): boolean {
+  try {
+    unlinkSync(file(sessionId));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function allListeners(): Listener[] {
+  let names: string[] = [];
+  try {
+    names = readdirSync(paths.listeners).filter((n) => n.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  return names
+    .map((n) => readJson<Listener>(join(paths.listeners, n)))
+    .filter((l): l is Listener => !!l && typeof l.handle === "string");
+}
+
+/** Live: its watcher process runs, or it was seen in the last five minutes. */
+export function isLive(l: Listener, now = Date.now()): boolean {
+  return pidAlive(l.watcherPid) || now - l.lastSeen < LIVE_MS;
+}
+
+export function touchThread(l: Listener, threadTs: string, now = Date.now()): Listener {
+  const kept = Object.entries(l.threads)
+    .filter(([, t]) => now - t < THREAD_TTL_MS)
+    .concat([[threadTs, now]])
+    .sort((a, b) => a[1] - b[1])
+    .slice(-MAX_THREADS);
+  return { ...l, threads: Object.fromEntries(kept) };
+}

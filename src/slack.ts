@@ -1,0 +1,111 @@
+import { readFileSync, statSync } from "node:fs";
+import { basename } from "node:path";
+
+export class SlackError extends Error {
+  constructor(
+    readonly method: string,
+    readonly code: string,
+  ) {
+    super(`${method}: ${code}`);
+  }
+}
+
+const FATAL = new Set(["invalid_auth", "not_authed", "token_revoked", "account_inactive", "missing_scope"]);
+
+export function isFatal(err: unknown): boolean {
+  return err instanceof SlackError && FATAL.has(err.code);
+}
+
+/** Minimal Slack Web API client on fetch. No SDK, no dependencies. */
+export class Slack {
+  constructor(
+    private readonly token: string,
+    private readonly base = "https://slack.com/api",
+  ) {}
+
+  async call<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await fetch(`${this.base}/${method}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify(params),
+      });
+      if (res.status === 429) {
+        const wait = Number(res.headers.get("retry-after") ?? "5");
+        await Bun.sleep(Math.min(wait, 60) * 1000);
+        continue;
+      }
+      const body = (await res.json()) as { ok: boolean; error?: string } & T;
+      if (!body.ok) throw new SlackError(method, body.error ?? `http_${res.status}`);
+      return body;
+    }
+    throw new SlackError(method, "rate_limited");
+  }
+
+  authTest() {
+    return this.call<{ user_id: string; team_id: string; team: string; url: string; bot_id?: string }>("auth.test");
+  }
+
+  /** Post standard markdown (Slack converts it). Long text is split on paragraph breaks. */
+  async postMarkdown(channel: string, markdown: string, threadTs?: string): Promise<string[]> {
+    const ts: string[] = [];
+    for (const part of splitMarkdown(markdown)) {
+      const r = await this.call<{ ts: string }>("chat.postMessage", {
+        channel,
+        markdown_text: part,
+        ...(threadTs ? { thread_ts: threadTs } : {}),
+        unfurl_links: false,
+      });
+      ts.push(r.ts);
+    }
+    return ts;
+  }
+
+  async react(channel: string, ts: string, name: string): Promise<void> {
+    try {
+      await this.call("reactions.add", { channel, timestamp: ts, name });
+    } catch (err) {
+      if (!(err instanceof SlackError && err.code === "already_reacted")) throw err;
+    }
+  }
+
+  /** Upload a local file into a channel/thread (files.getUploadURLExternal flow). */
+  async upload(channel: string, path: string, threadTs?: string, comment?: string): Promise<void> {
+    const size = statSync(path).size;
+    const name = basename(path);
+    const { upload_url, file_id } = await this.call<{ upload_url: string; file_id: string }>(
+      "files.getUploadURLExternal",
+      { filename: name, length: size },
+    );
+    const put = await fetch(upload_url, { method: "POST", body: readFileSync(path) });
+    if (!put.ok) throw new SlackError("upload", `http_${put.status}`);
+    await this.call("files.completeUploadExternal", {
+      files: [{ id: file_id, title: name }],
+      channel_id: channel,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+      ...(comment ? { initial_comment: comment } : {}),
+    });
+  }
+}
+
+const MAX_PART = 11_000; // markdown_text allows 12,000 characters
+
+export function splitMarkdown(text: string, max = MAX_PART): string[] {
+  if (text.length <= max) return [text];
+  const parts: string[] = [];
+  let rest = text;
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf("\n\n", max);
+    if (cut < max / 2) cut = rest.lastIndexOf("\n", max);
+    if (cut < max / 2) cut = max;
+    parts.push(rest.slice(0, cut).trimEnd());
+    rest = rest.slice(cut).trimStart();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
+export function messageLink(teamUrl: string | undefined, channel: string, ts: string): string | undefined {
+  if (!teamUrl) return undefined;
+  return `${teamUrl.replace(/\/$/, "")}/archives/${channel}/p${ts.replace(".", "")}`;
+}
