@@ -67,6 +67,9 @@ export function confirmPairing(
   code: string,
   now = Date.now(),
 ): { ok: true; cfg: Config; userId: string; channel: string } | { ok: false; reason: string } {
+  if (cfg.policy !== "pairing") {
+    return { ok: false, reason: "pairing is closed; run `cc-on-slack access pairing on` first" };
+  }
   const wanted = code.trim().toUpperCase();
   const match = cfg.pending.find((p) => p.code === wanted);
   if (!match) return { ok: false, reason: "no such code" };
@@ -79,7 +82,8 @@ export function confirmPairing(
       ...cfg,
       policy: "allowlist",
       allowlist: [...new Set([...cfg.allowlist, match.userId])],
-      pending: cfg.pending.filter((p) => p.code !== wanted),
+      // Closing pairing voids every other outstanding code, so none can be confirmed later.
+      pending: [],
     },
   };
 }

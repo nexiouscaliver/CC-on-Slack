@@ -194,7 +194,12 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     const r = confirmPairing(loadConfig(), code);
     if (!r.ok) die(r.reason);
     saveConfig(r.cfg);
-    out({ ok: true, paired: r.userId, policy: r.cfg.policy });
+    out({
+      ok: true,
+      paired: r.userId,
+      policy: r.cfg.policy,
+      check: `Make sure ${r.userId} is your Slack user id (Slack: your profile → ⋮ → Copy member ID). If not, run \`cc-on-slack access revoke ${r.userId}\`.`,
+    });
   },
 
   access: (args) => {

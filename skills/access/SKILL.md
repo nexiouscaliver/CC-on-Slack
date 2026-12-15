@@ -10,7 +10,7 @@ allowed-tools: Bash(cc-on-slack:*)
 Anyone on the allowlist can make this computer run Claude Code tasks. Treat changes to it like handing out a shell.
 
 - **No argument:** run `cc-on-slack access` and explain the policy (`pairing` or `allowlist`), who is allowed, and any pending codes.
-- `pair <CODE>`: run `cc-on-slack pair <CODE>`. On success, pairing closes automatically (the policy becomes `allowlist`).
+- `pair <CODE>`: run `cc-on-slack pair <CODE>`. On success, pairing closes automatically (the policy becomes `allowlist`) and every other pending code is voided. Show the user the paired Slack user id and ask them to confirm it is theirs. If it is not, revoke it at once.
 - `allow <USER_ID>` / `revoke <USER_ID>`: run `cc-on-slack access allow|revoke <USER_ID>`. Slack user ids look like `U0123ABCD`.
 - `pairing on`: run `cc-on-slack access pairing on` to let one more person request a code. Remind the user to pair them promptly, and that `pairing off` closes it again.
 

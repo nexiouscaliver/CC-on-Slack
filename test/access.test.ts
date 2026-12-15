@@ -60,6 +60,25 @@ describe("access", () => {
     }
   });
 
+  test("a successful pairing voids every other pending code", () => {
+    let c = issuePairing(cfg(), "U1", "D1", 0, "AAAAAA").cfg;
+    c = issuePairing(c, "U2", "D2", 0, "BBBBBB").cfg;
+    const r = confirmPairing(c, "AAAAAA", 1000);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.cfg.pending).toHaveLength(0);
+      expect(confirmPairing(r.cfg, "BBBBBB", 1000).ok).toBe(false);
+    }
+  });
+
+  test("codes are refused while pairing is closed", () => {
+    const issued = issuePairing(cfg(), "U9", "D9", 0, "K7QX2M");
+    const closed = { ...issued.cfg, policy: "allowlist" as const };
+    const r = confirmPairing(closed, "K7QX2M", 1000);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toContain("pairing is closed");
+  });
+
   test("expired and unknown codes are refused", () => {
     const issued = issuePairing(cfg(), "U9", "D9", 0, "K7QX2M");
     expect(confirmPairing(issued.cfg, "K7QX2M", 11 * 60_000).ok).toBe(false);
