@@ -1,0 +1,112 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { confirmPairing } from "../src/access.ts";
+import { loadConfig, saveConfig } from "../src/config.ts";
+import { createMessageHandler, type BotPort } from "../src/daemon.ts";
+import { saveListener } from "../src/registry.ts";
+import { readFrom } from "../src/spool.ts";
+import { listener, tempHome } from "./helpers.ts";
+
+class FakeBot implements BotPort {
+  posts: Array<{ channel: string; text: string; threadTs?: string }> = [];
+  reactions: Array<{ ts: string; name: string }> = [];
+  async postMarkdown(channel: string, text: string, threadTs?: string) {
+    this.posts.push({ channel, text, threadTs });
+    return ["9.9"];
+  }
+  async react(_channel: string, ts: string, name: string) {
+    this.reactions.push({ ts, name });
+  }
+}
+
+let n = 0;
+const dm = (user: string, text: string, extra: Record<string, unknown> = {}) => ({
+  type: "message",
+  channel_type: "im",
+  channel: "D1",
+  user,
+  text,
+  ts: `${1700000000 + n++}.000100`,
+  ...extra,
+});
+
+describe("message handler", () => {
+  let home: ReturnType<typeof tempHome>;
+  let bot: FakeBot;
+  let handle: ReturnType<typeof createMessageHandler>;
+  beforeEach(() => {
+    home = tempHome();
+    bot = new FakeBot();
+    handle = createMessageHandler(bot, () => {});
+    saveConfig({ ...loadConfig(), botUserId: "UBOT" });
+  });
+  afterEach(() => home.cleanup());
+
+  test("the first DM gets a pairing code, and nothing is routed", async () => {
+    saveListener(listener("cleo"));
+    await handle(dm("U1", "hello"));
+    expect(bot.posts).toHaveLength(1);
+    expect(bot.posts[0]!.text).toContain("cc-on-slack pair ");
+    expect(readFrom(0).events).toHaveLength(0);
+    expect(loadConfig().pending).toHaveLength(1);
+  });
+
+  test("after pairing, a stranger is ignored silently", async () => {
+    await handle(dm("U1", "hello"));
+    const code = loadConfig().pending[0]!.code;
+    const r = confirmPairing(loadConfig(), code);
+    if (!r.ok) throw new Error(r.reason);
+    saveConfig(r.cfg);
+    bot.posts = [];
+    await handle(dm("U2", "let me in"));
+    expect(bot.posts).toHaveLength(0);
+  });
+
+  describe("once paired", () => {
+    beforeEach(() => saveConfig({ ...loadConfig(), policy: "allowlist", allowlist: ["U1"] }));
+
+    test("a message is spooled for the one session it names, with 👀", async () => {
+      saveListener(listener("alpha", { sessionId: "sess-a" }));
+      saveListener(listener("beta", { sessionId: "sess-b" }));
+      const msg = dm("U1", "beta: run the tests");
+      await handle(msg);
+      const events = readFrom(0).events;
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ to: "sess-b", text: "run the tests", threadTs: msg.ts });
+      expect(bot.reactions).toEqual([{ ts: msg.ts, name: "eyes" }]);
+    });
+
+    test("an ambiguous message gets a 'which session' reply and wakes nobody", async () => {
+      saveListener(listener("kleem-load", { sessionId: "s1" }));
+      saveListener(listener("kleem-review", { sessionId: "s2" }));
+      await handle(dm("U1", "kleem: hi"));
+      expect(readFrom(0).events).toHaveLength(0);
+      expect(bot.posts[0]!.text).toContain("Which session?");
+      expect(bot.posts[0]!.text).toContain("kleem-load");
+    });
+
+    test("`sessions` and `help` are answered by the daemon itself", async () => {
+      saveListener(listener("alpha", { sessionId: "sess-a" }));
+      await handle(dm("U1", "sessions"));
+      await handle(dm("U1", "help"));
+      expect(readFrom(0).events).toHaveLength(0);
+      expect(bot.posts[0]!.text).toContain("alpha");
+      expect(bot.posts[1]!.text).toContain("CC on Slack");
+    });
+
+    test("nobody listening gets a hint", async () => {
+      await handle(dm("U1", "anyone?"));
+      expect(bot.posts[0]!.text).toContain("No session is listening");
+    });
+
+    test("bot posts, edits and redeliveries are ignored", async () => {
+      saveListener(listener("alpha", { sessionId: "sess-a" }));
+      await handle(dm("UBOT", "our own reply"));
+      await handle(dm("U1", "edited", { subtype: "message_changed" }));
+      await handle(dm("U1", "from a bot", { bot_id: "B1" }));
+      const once = dm("U1", "only once");
+      await handle(once);
+      await handle(once);
+      expect(readFrom(0).events.map((e) => e.text)).toEqual(["only once"]);
+    });
+  });
+});
