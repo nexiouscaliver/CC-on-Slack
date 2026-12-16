@@ -103,7 +103,8 @@ Run `/cc-on-slack:setup` in a session and it walks you through these steps, or d
 | Slack | `my-name: <task>` | Send a task to that session (any unique beginning of the name works) |
 | Slack | `<task>` | With one session listening, it goes there; with several, the bot asks which |
 | Slack | reply in a thread | Continue with the session that answered there |
-| Slack | `sessions` / `help` | List listening sessions / show help (answered by the bot, wakes nobody) |
+| Slack | `/cc sessions` · `/cc status` · `/cc help` | Private answer only you see, in any channel; wakes nobody |
+| Slack | `sessions` / `help` in the bot DM | The same, as a message to the bot |
 
 The session reacts 👀 when the message arrives and ✅, ❌ or ⏸ when it is done, failed, or waiting on you.
 
@@ -111,7 +112,7 @@ The session reacts 👀 when the message arrives and ✅, ❌ or ⏸ when it is 
 
 Anyone who can send tasks through the bot can make your computer run Claude Code with your permissions. CC on Slack is built around that:
 
-- Only paired Slack accounts are accepted; pairing needs a code confirmed at your terminal and closes after the first pairing.
+- Only paired Slack accounts are accepted; pairing needs a code confirmed at your terminal and closes after the first pairing. Installing the app makes it visible to the workspace, but anyone else who DMs it is ignored and `/cc` tells them they are not paired.
 - The bot can only read messages sent to it. It cannot read your other DMs or channels.
 - Tokens live in the OS keychain, never in the repo or the chat.
 - Messages are treated as if you typed them in the terminal, so Claude Code's permission mode still applies. Pick the mode that matches what you want to allow from your phone.

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { decideAccess, isPersonDm, issuePairing, type SlackMessageEvent } from "./access.ts";
+import { handleSlash, type SlashPayload } from "./commands.ts";
 import { loadConfig, saveConfig } from "./config.ts";
 import { ensureDir, pidAlive } from "./fsutil.ts";
 import { paths, stateDir } from "./paths.ts";
@@ -97,7 +98,12 @@ export async function runDaemon(): Promise<void> {
   }
 
   const onEvent = createMessageHandler(bot, log);
-  const socket = new SocketModeClient(app, { onEvent, log });
+  const onSlashCommand = (payload: Record<string, unknown>) => {
+    const p = payload as unknown as SlashPayload;
+    log(`slash ${p.command} ${(p.text ?? "").split(/\s+/)[0] ?? ""} from ${p.user_id}`);
+    return handleSlash(p);
+  };
+  const socket = new SocketModeClient(app, { onEvent, onSlashCommand, log });
 
   let lastLive = Date.now();
   const idle = setInterval(() => {

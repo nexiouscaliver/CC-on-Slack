@@ -13,6 +13,11 @@ features:
   bot_user:
     display_name: CC on Slack
     always_online: true
+  slash_commands:
+    - command: /cc
+      description: List and check your CC on Slack sessions
+      usage_hint: "sessions | status | help"
+      should_escape: false
 oauth_config:
   scopes:
     bot:
@@ -20,6 +25,7 @@ oauth_config:
       - im:history # read messages people send to the bot
       - reactions:write # 👀 / ✅ on your messages
       - files:write # attach reports and files to replies
+      - commands # the /cc slash command
 settings:
   event_subscriptions:
     bot_events:

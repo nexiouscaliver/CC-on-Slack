@@ -11,8 +11,12 @@ export interface Envelope {
 
 export interface SocketHandlers {
   onEvent(event: Record<string, unknown>, envelope: Envelope): void | Promise<void>;
+  /** Answer a slash command; the result goes back inside the acknowledgement. */
+  onSlashCommand?(payload: Record<string, unknown>): unknown | Promise<unknown>;
   log(line: string): void;
 }
+
+const SLASH_DEADLINE_MS = 2500; // Slack wants the ack within 3 seconds
 
 /**
  * Socket Mode client on Bun's built-in WebSocket.
@@ -60,6 +64,19 @@ export class SocketModeClient {
         try {
           env = JSON.parse(String(msg.data)) as Envelope;
         } catch {
+          return;
+        }
+        if (env.type === "slash_commands" && env.envelope_id && this.handlers.onSlashCommand) {
+          // A slash command is answered in the ack itself, so the ack waits for the handler.
+          const id = env.envelope_id;
+          const answer = Promise.resolve(this.handlers.onSlashCommand(env.payload ?? {}));
+          const deadline = Bun.sleep(SLASH_DEADLINE_MS).then(() => undefined);
+          Promise.race([answer, deadline])
+            .catch((err) => {
+              this.handlers.log(`slash handler: ${(err as Error).message}`);
+              return undefined;
+            })
+            .then((payload) => ws.send(JSON.stringify(payload ? { envelope_id: id, payload } : { envelope_id: id })));
           return;
         }
         if (env.envelope_id) ws.send(JSON.stringify({ envelope_id: env.envelope_id }));
