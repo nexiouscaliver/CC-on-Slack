@@ -17,6 +17,29 @@ export interface Listener {
   /** Threads this session answered in: thread ts -> last touched (epoch ms). */
   threads: Record<string, number>;
   handled: number;
+  /** The task being worked on, set by the watcher when it delivers one. */
+  current?: CurrentTask;
+  /** The last finished task, set by `cc-on-slack done`. */
+  last?: LastTask;
+}
+
+export interface CurrentTask {
+  text: string;
+  channel: string;
+  ts: string;
+  threadTs: string;
+  link?: string;
+  since: number; // epoch ms
+  note?: string; // set by `cc-on-slack progress`
+}
+
+export type Outcome = "done" | "failed" | "waiting";
+
+export interface LastTask {
+  text: string;
+  outcome: Outcome;
+  at: number; // epoch ms
+  link?: string;
 }
 
 export const LIVE_MS = 5 * 60_000;
@@ -34,6 +57,15 @@ export function loadListener(sessionId: string): Listener | undefined {
 
 export function saveListener(l: Listener): void {
   writeJson(file(l.sessionId), l);
+}
+
+/** Re-read, change and save, so concurrent writers (watcher, CLI) lose as little as possible. */
+export function updateListener(sessionId: string, change: (l: Listener) => Listener): Listener | undefined {
+  const l = loadListener(sessionId);
+  if (!l) return undefined;
+  const next = change(l);
+  saveListener(next);
+  return next;
 }
 
 export function removeListener(sessionId: string): boolean {

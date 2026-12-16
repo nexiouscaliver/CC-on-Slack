@@ -24,6 +24,8 @@ export interface Config {
   /** Filled in by `cc-on-slack doctor` / the daemon from auth.test. */
   team?: { id: string; name: string; url: string };
   botUserId?: string;
+  /** Each paired user's DM channel with the bot, so `/cc send` can post there. */
+  dmChannels?: Record<string, string>;
 }
 
 export const DEFAULT_CONFIG: Config = { policy: "pairing", allowlist: [], pending: [] };
@@ -36,6 +38,7 @@ export function loadConfig(): Config {
     pending: Array.isArray(raw.pending) ? raw.pending : [],
     team: raw.team,
     botUserId: raw.botUserId,
+    dmChannels: raw.dmChannels && typeof raw.dmChannels === "object" ? raw.dmChannels : {},
   };
 }
 

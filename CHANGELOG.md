@@ -13,7 +13,9 @@ The first public release.
 - Per-session watcher that prints only that session's messages; runs as a plugin monitor for the whole session, with a `Monitor` fallback.
 - Session names default to the session title (a rename, the background-job name, or the automatic title).
 - Pairing with one-time codes confirmed at the terminal, then an allowlist; strangers are ignored.
-- `/cc sessions | status | help` slash command: private answers in any channel, for paired users only.
+- `/cc` slash command, private to you and usable in any channel: `sessions` (what each session is working on, for how long, and its last result), `send <name> <task>` (dispatch from any channel; the answer comes in your DM), `stop`, `forget`, `status`, `whoami`, `help`.
+- Session task state: the current task with a progress note (`cc-on-slack progress`) and the last outcome (`cc-on-slack done [done|failed|waiting]`).
+- `cc-on-slack manifest --json` for Slack's JSON manifest editor.
 - `help` and `sessions` answered by the bot without waking a session; "which session?" replies for ambiguous messages.
 - `cc-on-slack` CLI: `start`, `watch`, `reply`, `react`, `upload`, `stop`, `status`, `doctor`, `pair`, `access`, `set-token`, `manifest`, `daemon`.
 - Skills `/cc-on-slack:inbox`, `/cc-on-slack:setup`, `/cc-on-slack:access`.

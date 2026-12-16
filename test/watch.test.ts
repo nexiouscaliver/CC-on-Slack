@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { saveListener } from "../src/registry.ts";
+import { loadListener, saveListener } from "../src/registry.ts";
 import { appendEvent } from "../src/spool.ts";
 import { listener, tempHome } from "./helpers.ts";
 
@@ -46,6 +46,9 @@ describe("watch (integration)", () => {
     expect(outA.map((l) => JSON.parse(l).text)).toEqual(["for alpha", "alpha follow-up"]);
     expect(outB.map((l) => JSON.parse(l).text)).toEqual(["for beta"]);
     expect(JSON.parse(outA[1]!)).toMatchObject({ channel: "D1", ts: "10.3", thread_ts: "10.1" });
+    // Each watcher records the latest task it delivered, for `/cc sessions`.
+    expect(loadListener("sess-a")?.current).toMatchObject({ text: "alpha follow-up", ts: "10.3" });
+    expect(loadListener("sess-b")?.current).toMatchObject({ text: "for beta" });
   }, 10_000);
 
   test("a second watcher for the same session stays quiet", async () => {

@@ -31,6 +31,7 @@ export async function runWatcher(sessionId: string): Promise<never> {
 
     const { events, offset } = readFrom(me.spoolOffset);
     let delivered = me.deliveredTs;
+    let current = me.current;
     for (const ev of events) {
       if (ev.to !== sessionId || Number(ev.ts) <= delivered) continue;
       process.stdout.write(
@@ -44,13 +45,22 @@ export async function runWatcher(sessionId: string): Promise<never> {
         })}\n`,
       );
       delivered = Number(ev.ts);
+      current = { text: ev.text, channel: ev.channel, ts: ev.ts, threadTs: ev.threadTs, link: ev.link, since: Date.now() };
     }
 
     const now = Date.now();
     if (offset !== me.spoolOffset || delivered !== me.deliveredTs || me.watcherPid !== process.pid || now - lastBeat > HEARTBEAT_MS) {
       const fresh = loadListener(sessionId); // re-read: the CLI may have changed threads meanwhile
       if (fresh) {
-        saveListener({ ...fresh, spoolOffset: offset, deliveredTs: delivered, watcherPid: process.pid, lastSeen: now });
+        const delivering = delivered !== me.deliveredTs;
+        saveListener({
+          ...fresh,
+          spoolOffset: offset,
+          deliveredTs: delivered,
+          watcherPid: process.pid,
+          lastSeen: now,
+          ...(delivering ? { current } : {}),
+        });
       }
       if (now - lastBeat > HEARTBEAT_MS) {
         ensureDaemon();

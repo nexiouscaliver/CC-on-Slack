@@ -84,6 +84,7 @@ export function confirmPairing(
       allowlist: [...new Set([...cfg.allowlist, match.userId])],
       // Closing pairing voids every other outstanding code, so none can be confirmed later.
       pending: [],
+      dmChannels: { ...cfg.dmChannels, [match.userId]: match.channel },
     },
   };
 }

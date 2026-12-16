@@ -61,6 +61,12 @@ export class Slack {
     return ts;
   }
 
+  /** The bot's DM channel with a user (needs `im:write`). */
+  async openDm(user: string): Promise<string> {
+    const r = await this.call<{ channel: { id: string } }>("conversations.open", { users: user });
+    return r.channel.id;
+  }
+
   async react(channel: string, ts: string, name: string): Promise<void> {
     try {
       await this.call("reactions.add", { channel, timestamp: ts, name });

@@ -60,6 +60,12 @@ describe("access", () => {
     }
   });
 
+  test("pairing remembers the user's DM channel with the bot", () => {
+    const issued = issuePairing(cfg(), "U1", "D-one", 0, "AAAAAA").cfg;
+    const r = confirmPairing(issued, "AAAAAA", 1000);
+    expect(r.ok && r.cfg.dmChannels).toEqual({ U1: "D-one" });
+  });
+
   test("a successful pairing voids every other pending code", () => {
     let c = issuePairing(cfg(), "U1", "D1", 0, "AAAAAA").cfg;
     c = issuePairing(c, "U2", "D2", 0, "BBBBBB").cfg;

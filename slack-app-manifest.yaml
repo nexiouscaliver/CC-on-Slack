@@ -1,6 +1,8 @@
 # Slack app manifest for CC on Slack.
 # Create the app at https://api.slack.com/apps -> Create New App -> From a manifest,
 # pick your workspace, and paste this file. Works on free and paid workspaces.
+# To update an existing app: App Manifest -> YAML tab -> replace everything -> Save.
+# Prefer JSON? `cc-on-slack manifest --json` prints the same manifest for the JSON tab.
 display_information:
   name: CC on Slack
   description: Send tasks to your Claude Code sessions and get the answers back in the thread.
@@ -15,8 +17,8 @@ features:
     always_online: true
   slash_commands:
     - command: /cc
-      description: List and check your CC on Slack sessions
-      usage_hint: "sessions | status | help"
+      description: Your coding sessions from Slack. Try /cc help
+      usage_hint: "help | sessions | send <name> <task> | stop <name> | status"
       should_escape: false
 oauth_config:
   scopes:
@@ -26,6 +28,7 @@ oauth_config:
       - reactions:write # 👀 / ✅ on your messages
       - files:write # attach reports and files to replies
       - commands # the /cc slash command
+      - im:write # open your DM with the bot for /cc send
 settings:
   event_subscriptions:
     bot_events:

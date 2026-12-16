@@ -95,18 +95,37 @@ Run `/cc-on-slack:setup` in a session and it walks you through these steps, or d
 
 ## Use
 
-| Where | What | Does |
-|---|---|---|
-| Claude Code | `/cc-on-slack:inbox` | Listen in this session, named after the session title |
-| Claude Code | `/cc-on-slack:inbox my-name` | Listen under a name you choose |
-| Claude Code | `/cc-on-slack:inbox stop` / `status` | Stop listening / show who listens |
-| Slack | `my-name: <task>` | Send a task to that session (any unique beginning of the name works) |
-| Slack | `<task>` | With one session listening, it goes there; with several, the bot asks which |
-| Slack | reply in a thread | Continue with the session that answered there |
-| Slack | `/cc sessions` · `/cc status` · `/cc help` | Private answer only you see, in any channel; wakes nobody |
-| Slack | `sessions` / `help` in the bot DM | The same, as a message to the bot |
+**In Claude Code**
 
-The session reacts 👀 when the message arrives and ✅, ❌ or ⏸ when it is done, failed, or waiting on you.
+| Command | Does |
+|---|---|
+| `/cc-on-slack:inbox` | Listen in this session, named after the session title |
+| `/cc-on-slack:inbox my-name` | Listen under a name you choose |
+| `/cc-on-slack:inbox stop` · `status` | Stop listening · show who listens |
+
+**In Slack: the `/cc` command** (works in any channel; only you see the answer, and nothing wakes)
+
+| Command | Does |
+|---|---|
+| `/cc` or `/cc sessions` | Who is listening, what each one is working on and for how long, and its last result |
+| `/cc send <name> <task>` | Send a task from any channel. It is posted in your DM with the bot, and the answer comes in that thread. |
+| `/cc stop <name>` | Ask a session to stop listening |
+| `/cc forget <name>` | Remove a closed session from the list |
+| `/cc status` | Daemon, access and session counts |
+| `/cc whoami` | Your Slack id and whether you are paired |
+| `/cc help` | Every command, one line each |
+
+**In your DM with the bot**
+
+| You send | Goes to |
+|---|---|
+| `my-name: <task>` | That session. Any unique beginning of the name works: `api:` for `api-tests`. |
+| `<task>` | With one session listening, that one; with several, the bot asks which |
+| a reply in a thread | The session that answered in that thread |
+| `sessions`, `status`, `help` | Answered by the bot; no session wakes |
+| `my-name: stop` | That session stops listening |
+
+The session reacts 👀 when the message arrives and ✅, ❌ or ⏸ when it is done, failed, or waiting on you. While it works, it keeps a short progress note that `/cc sessions` shows.
 
 ## Security
 

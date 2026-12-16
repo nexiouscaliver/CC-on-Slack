@@ -11,7 +11,7 @@ Walk the user through these steps one at a time. Run `cc-on-slack doctor` first,
 ## 1. Create the Slack app (about 2 minutes)
 
 1. Run `cc-on-slack manifest` and show the output to the user in a code block.
-2. They open https://api.slack.com/apps, choose **Create New App**, then **From a manifest**, pick their workspace, paste the manifest, and choose **Create**. This works on free and paid workspaces. A free workspace allows 10 apps, and this uses one. A company workspace may require an admin to approve the install.
+2. They open https://api.slack.com/apps, choose **Create New App**, then **From a manifest**, pick their workspace, paste the **whole** manifest into the **YAML** tab (or the output of `cc-on-slack manifest --json` into the JSON tab), and choose **Create**. A partial paste fails with errors such as "slash commands require bot scope". This works on free and paid workspaces. A free workspace allows 10 apps, and this uses one. A company workspace may require an admin to approve the install.
 3. **Install to Workspace**, then allow. If the workspace needs approval, an admin approves it first.
 
 ## 2. Create the two tokens
@@ -39,3 +39,7 @@ The tokens go to the macOS Keychain or Linux libsecret. Where neither exists, th
 ## 5. Check
 
 Run `cc-on-slack doctor`. Every item should be ok and `fixes` should be `none`. Then suggest a first message to the bot: `<handle>: what branch are you on?`
+
+## Updating an existing app
+
+When a new version changes the manifest (new scopes or commands), the app must be updated once: **App Manifest** in the app's settings, replace everything with the new manifest (same YAML or JSON tab rule), **Save Changes**, then **Reinstall to Workspace** when Slack asks. The bot token usually stays the same; if it changes, store it again with `cc-on-slack set-token bot`.

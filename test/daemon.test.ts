@@ -104,6 +104,14 @@ describe("message handler", () => {
       expect(readFrom(0).events.map((e) => e.text)).toEqual(["help"]);
     });
 
+    test("`status` is answered by the bot, and the DM channel is remembered", async () => {
+      saveListener(listener("alpha", { sessionId: "sess-a" }));
+      await handle(dm("U1", "status"));
+      expect(readFrom(0).events).toHaveLength(0);
+      expect(bot.posts[0]!.text).toContain("**CC on Slack status**");
+      expect(loadConfig().dmChannels).toEqual({ U1: "D1" });
+    });
+
     test("nobody listening gets a hint", async () => {
       await handle(dm("U1", "anyone?"));
       expect(bot.posts[0]!.text).toContain("No session is listening");

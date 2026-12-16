@@ -14,6 +14,8 @@ import {
   saveListener,
   touchThread,
   type Listener,
+  updateListener,
+  type Outcome,
 } from "./registry.ts";
 import { getToken, storeToken, tokenEnvNames, tokenSource, validateToken, type TokenKind } from "./secrets.ts";
 import { Slack } from "./slack.ts";
@@ -149,11 +151,31 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     out({ ok: true });
   },
 
-  /** Count one finished task (shown by `status`). */
-  done: () => {
-    const l = loadListener(sessionId());
-    if (l) saveListener({ ...l, handled: l.handled + 1 });
-    out({ ok: true });
+  /** Finish the current task: `done` (default), `failed`, or `waiting` (on the user; the task stays open). */
+  done: (args) => {
+    const outcome = (args[0] ?? "done") as Outcome;
+    if (!["done", "failed", "waiting"].includes(outcome)) die("usage: cc-on-slack done [done|failed|waiting]", 2);
+    const l = updateListener(sessionId(), (cur) => {
+      const task = cur.current;
+      if (outcome === "waiting") {
+        return task ? { ...cur, current: { ...task, note: "⏸ waiting on you" } } : cur;
+      }
+      return {
+        ...cur,
+        handled: cur.handled + 1,
+        current: undefined,
+        last: task ? { text: task.text, outcome, at: Date.now(), link: task.link } : cur.last,
+      };
+    });
+    out({ ok: !!l, outcome });
+  },
+
+  /** Say what the current task is doing now; shown by `/cc sessions`. */
+  progress: (args) => {
+    const note = args.join(" ").trim();
+    if (!note) die("usage: cc-on-slack progress <short note>", 2);
+    const l = updateListener(sessionId(), (cur) => (cur.current ? { ...cur, current: { ...cur.current, note } } : cur));
+    out({ ok: !!l?.current });
   },
 
   stop: () => {
@@ -221,7 +243,11 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     die("usage: cc-on-slack access [allow <user_id> | revoke <user_id> | pairing on|off]", 2);
   },
 
-  manifest: () => out(readFileSync(MANIFEST, "utf8").trimEnd()),
+  /** The Slack app manifest, as YAML (default) or `--json` for the JSON tab of Slack's editor. */
+  manifest: (args) => {
+    const yaml = readFileSync(MANIFEST, "utf8");
+    out(args.includes("--json") ? JSON.stringify(Bun.YAML.parse(yaml), null, 2) : yaml.trimEnd());
+  },
 
   /** Store a token read from stdin: `cc-on-slack set-token bot` then paste. */
   "set-token": async (args) => {

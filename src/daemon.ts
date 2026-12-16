@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { decideAccess, isPersonDm, issuePairing, type SlackMessageEvent } from "./access.ts";
-import { handleSlash, type SlashPayload } from "./commands.ts";
+import { handleSlash, helpText, MARKDOWN, sessionsText, statusText, type SlashPayload } from "./commands.ts";
 import { loadConfig, saveConfig } from "./config.ts";
 import { ensureDir, pidAlive } from "./fsutil.ts";
 import { paths, stateDir } from "./paths.ts";
@@ -51,14 +51,6 @@ function listOf(candidates: Listener[]): string {
   return candidates.map((l) => `• \`${l.handle}:\` ${l.title}`).join("\n");
 }
 
-const HELP = [
-  "*CC on Slack*: send a task to one of your Claude Code sessions.",
-  "• `name: task` goes to the session whose name starts with `name`.",
-  "• With one session listening, you can skip the name.",
-  "• Reply in a thread to continue with the same session.",
-  "• `sessions` lists who is listening. `help` shows this.",
-].join("\n");
-
 export async function runDaemon(): Promise<void> {
   const existing = daemonPid();
   if (existing && existing !== process.pid) {
@@ -101,7 +93,14 @@ export async function runDaemon(): Promise<void> {
   const onSlashCommand = (payload: Record<string, unknown>) => {
     const p = payload as unknown as SlashPayload;
     log(`slash ${p.command} ${(p.text ?? "").split(/\s+/)[0] ?? ""} from ${p.user_id}`);
-    return handleSlash(p);
+    const r = handleSlash(p, bot, log);
+    // Runs after the acknowledgement is sent; a failure is reported in the DM when possible.
+    if (r.after) {
+      setTimeout(() => {
+        r.after?.().catch((err) => log(`slash follow-up failed: ${(err as Error).message}`));
+      }, 0);
+    }
+    return r.response;
   };
   const socket = new SocketModeClient(app, { onEvent, onSlashCommand, log });
 
@@ -168,18 +167,23 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void) 
       return;
     }
 
+    if (cfg.dmChannels?.[ev.user] !== ev.channel) {
+      saveConfig({ ...cfg, dmChannels: { ...cfg.dmChannels, [ev.user]: ev.channel } });
+    }
+
     const text = (ev.text ?? "").trim();
-    const live = allListeners().filter((l) => isLive(l));
+    const listeners = allListeners();
+    const live = listeners.filter((l) => isLive(l));
     const word = text.toLowerCase();
-    // `sessions` is answered by the bot anywhere; `help` only as a new message, because
-    // "help" inside a thread is more likely a question for the session working there.
-    if (word === "sessions" || (word === "help" && !ev.thread_ts)) {
+    // `sessions` and `status` are answered by the bot anywhere; `help` only as a new
+    // message, because "help" inside a thread is more likely a question for the session.
+    if (word === "sessions" || word === "status" || (word === "help" && !ev.thread_ts)) {
       const body =
         word === "help"
-          ? HELP
-          : live.length
-            ? `**Listening now:**\n${listOf(live)}`
-            : "📭 No session is listening. Run `/cc-on-slack:inbox` in a Claude Code session.";
+          ? helpText(MARKDOWN)
+          : word === "status"
+            ? statusText(loadConfig(), listeners, MARKDOWN)
+            : sessionsText(listeners, MARKDOWN);
       await bot.postMarkdown(ev.channel, body, ev.thread_ts ?? ev.ts);
       return;
     }
