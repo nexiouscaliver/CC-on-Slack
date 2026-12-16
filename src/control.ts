@@ -63,17 +63,24 @@ export function modeProblem(mode: string | undefined, cfg: Config): string | und
  * Built-in commands safe to run from Slack: they read state or manage the
  * conversation. Anything that changes permissions, folders, hooks, settings,
  * MCP servers, plugins or sign-in (/permissions, /add-dir, /hooks, /config,
- * /mcp, /plugin, /login…) is refused. Plugin commands (`/plugin:command`)
- * are allowed; more can be added with `cc-on-slack config slash-allow <name>`.
+ * /mcp, /plugin, /login…), or writes files the user names (/export,
+ * /memory), is refused. Commands of plugins enabled on the computer
+ * (`/plugin:command`) are allowed; more with `cc-on-slack config slash-allow`.
  */
 export const SAFE_SLASH = new Set([
   "compact", "context", "clear", "cost", "usage", "recap", "review", "security-review", "init",
-  "todos", "status", "help", "effort", "fast", "rename", "memory", "export", "release-notes", "doctor",
+  "todos", "status", "help", "effort", "fast", "rename", "release-notes", "doctor",
 ]);
 
-export function slashProblem(command: string, cfg: Config): string | undefined {
+/** `plugins`: names of the plugins enabled on the computer; `/plugin:command` runs only for those. */
+export function slashProblem(command: string, cfg: Config, plugins: Set<string> = new Set()): string | undefined {
   const name = /^\/([\w:.-]+)/.exec(command.trim())?.[1] ?? "";
-  if (name.includes(":")) return undefined;
+  const ns = name.includes(":") ? name.split(":")[0] : undefined;
+  if (ns && plugins.has(ns)) return undefined;
+  if (cfg.slashAllow.includes(name)) return undefined;
+  if (ns) {
+    return `\`/${name}\` is not a command of a plugin enabled on the computer. Allow it there with \`cc-on-slack config slash-allow ${name}\` if it should run from Slack.`;
+  }
   if (SAFE_SLASH.has(name) || cfg.slashAllow.includes(name)) return undefined;
   return `\`/${name}\` can't be run from Slack: it could change what the session is allowed to do. Run it in a terminal, or allow it on the computer with \`cc-on-slack config slash-allow ${name}\`.`;
 }
@@ -258,6 +265,14 @@ export function createControl(deps: ControlDeps) {
     return `\`${l.handle}\` runs in a terminal, so ${what} can't be done from Slack. Sessions started with \`!new\` support it.`;
   }
 
+  let pluginCache: { at: number; names: Set<string> } | undefined;
+  async function plugins(): Promise<Set<string>> {
+    if (!pluginCache || Date.now() - pluginCache.at > 5 * 60_000) {
+      pluginCache = { at: Date.now(), names: await claude.enabledPlugins().catch(() => new Set<string>()) };
+    }
+    return pluginCache.names;
+  }
+
   /** Make sure a managed session's process runs, so its watcher picks up spooled messages. */
   async function ensureAwake(l: Listener): Promise<void> {
     if (l.kind !== "managed" || !l.bgId) return;
@@ -297,7 +312,7 @@ export function createControl(deps: ControlDeps) {
     if (model) return changeOption(w, l, { model }); // /model would also change the user's default model
     const blocked = managedOnly(l, "a slash command");
     if (blocked) return reply(w, blocked);
-    const refused = slashProblem(command, loadConfig());
+    const refused = slashProblem(command, loadConfig(), await plugins());
     if (refused) return reply(w, `🔒 ${refused}`);
     await exclusive(w, l, command.split(/\s+/)[0] ?? command, async () => {
       await reply(w, `⚙️ Running \`${clip(command, 80)}\` in \`${l.handle}\`…`);

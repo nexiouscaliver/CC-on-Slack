@@ -118,6 +118,18 @@ export class ClaudeCli {
     }
   }
 
+  /** Names of the plugins installed and enabled for the user. */
+  async enabledPlugins(): Promise<Set<string>> {
+    const r = await this.run(["plugin", "list", "--json"], { timeoutMs: 30_000 });
+    if (r.code !== 0) return new Set();
+    try {
+      const rows = JSON.parse(r.stdout) as Array<{ id?: string; enabled?: boolean }>;
+      return new Set(rows.filter((p) => p.enabled === true && p.id).map((p) => (p.id as string).split("@")[0] as string));
+    } catch {
+      return new Set();
+    }
+  }
+
   /** Is a plugin named `name` installed and enabled for the user? */
   async pluginEnabled(name: string): Promise<boolean> {
     const r = await this.run(["plugin", "list", "--json"], { timeoutMs: 30_000 });

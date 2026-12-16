@@ -48,11 +48,15 @@ describe("what Slack may not do", () => {
   const cfg = (over: Partial<Config> = {}): Config => ({ ...DEFAULT_CONFIG, ...over });
 
   test("only safe built-in and plugin slash commands", () => {
+    const plugins = new Set(["regenloop"]);
     for (const ok of ["/compact keep notes", "/context", "/clear", "/regenloop:regenloop-run fix it"]) {
-      expect(slashProblem(ok, cfg())).toBeUndefined();
+      expect(slashProblem(ok, cfg(), plugins)).toBeUndefined();
     }
-    for (const bad of ["/permissions", "/add-dir /", "/hooks", "/config", "/mcp", "/login", "/plugin install x", "/my-command"]) {
-      expect(slashProblem(bad, cfg())).toBeString();
+    for (const bad of [
+      "/permissions", "/add-dir /", "/hooks", "/config", "/mcp", "/login", "/plugin install x", "/my-command",
+      "/export /etc/x", "/memory", "/project:deploy", "/user:thing", "/other:cmd",
+    ]) {
+      expect(slashProblem(bad, cfg(), plugins)).toBeString();
     }
     expect(slashProblem("/my-command", cfg({ slashAllow: ["my-command"] }))).toBeUndefined();
   });
