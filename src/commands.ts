@@ -46,25 +46,38 @@ export interface SlashResult {
 
 // ── text ──────────────────────────────────────────────────────────────────────
 
-export function helpText(f: Fmt): string {
+/**
+ * The one help text, for `help`, `!help` and `/cc help`: what you can do, in
+ * the order you need it, one example per line.
+ */
+export function helpText(f: Fmt, slash = "/cc"): string {
   return [
-    f.b("CC on Slack: commands"),
-    "• `/cc sessions` (or just `/cc`): who is listening and what each one is doing",
-    "• `/cc send <name> <task>`: send a task from any channel. The answer comes in your DM with the bot.",
-    "• `/cc stop <name>`: ask a session to stop listening",
-    "• `/cc forget <name>`: remove a closed session from the list",
-    "• `/cc status`: daemon, access and session counts",
-    "• `/cc whoami`: your Slack id and whether you are paired",
-    "• `/cc help`: this list",
+    `🤖 ${f.b("CC on Slack")}: your Claude Code sessions, from Slack`,
     "",
-    f.b("In your DM with the bot"),
-    "• `name: task`: send to that session. Any unique start of the name works: `api:` for `api-tests`.",
-    "• No name: goes to the only session listening; with several, the bot asks which.",
-    "• Reply in a thread: continues with the session that answered there.",
-    "• `sessions`, `status`, `help`: answered by the bot, no session wakes.",
-    "• `name: stop`: that session stops listening.",
+    f.b("💬 Talk to a session"),
+    "• `api: fix the failing test`: send a task. Any unique start of the name works.",
+    "• No name: goes to the only session listening (the bot asks if there are several).",
+    "• Reply in a thread to continue with the session that answered there.",
     "",
-    "Reactions: 👀 received · ✅ done · ❌ failed · ⏸ waiting on you",
+    f.b("🚀 Start and steer sessions"),
+    "• `!new fix the login bug dir=api model=sonnet`: a new session on your computer",
+    "• `!status` · `!context` · `!compact` · `!clear`: in a session's thread, or `api: !status`",
+    "• `!model opus` · `!mode plan` · `!cd web` · `!stop` · `!end`",
+    "• `/review`, `/regenloop:regenloop-run …`: slash commands and plugin commands, in its thread",
+    "• Approvals and questions arrive as buttons: tap *Allow*, *Deny* or your answer.",
+    "",
+    f.b("🖥️ Run on your computer"),
+    "• `$ git status`: a shell command, after you tap *Run*. `api: $ npm test` runs in that session's folder. `!kill` stops it.",
+    "• `!secret set GITHUB_TOKEN`: saved in a private form. Sessions use `$GITHUB_TOKEN` but never see it.",
+    "• `!env set REGION=eu`: a plain variable for new sessions and `$` commands",
+    "",
+    f.b("📍 Anywhere in Slack"),
+    `• \`${slash} sessions\` in any channel, only you see it. Also \`${slash} send api <task>\` · \`${slash} stop api\` · \`${slash} forget api\` · \`${slash} status\` · \`${slash} whoami\` · \`${slash} help\``,
+    "• `@CC on Slack api: <task>` in a channel: tasks only, answered in the thread",
+    "• On any message: ⋯ → *Send to a session*",
+    "• The bot's *Home* tab: every session, what it's doing, and its controls",
+    "",
+    "👀 received · ✅ done · ❌ failed · ⏸ waiting on you  ·  `sessions` and `help` never wake a session",
   ].join("\n");
 }
 
@@ -194,7 +207,7 @@ export function handleSlash(p: SlashPayload, port: SlashPort, log: (line: string
 
     case "help":
     case "?":
-      return reply(helpText(f));
+      return reply(helpText(f, p.command));
 
     case "whoami":
       return reply(`You are \`${p.user_id}\`, paired with this bot${cfg.team ? ` in ${cfg.team.name}` : ""}.`);
@@ -253,7 +266,7 @@ export function handleSlash(p: SlashPayload, port: SlashPort, log: (line: string
     }
 
     default:
-      return reply(`Unknown command \`${first}\`.\n\n${helpText(f)}`);
+      return reply(`Unknown command \`${first}\`.\n\n${helpText(f, p.command)}`);
   }
 }
 

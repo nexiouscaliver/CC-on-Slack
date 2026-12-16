@@ -10,6 +10,7 @@ import {
   transcriptPath,
   type AgentRow,
 } from "./claude.ts";
+import { helpText, MARKDOWN } from "./commands.ts";
 import { loadConfig, updateConfig, type Config } from "./config.ts";
 import { confirmBlocks, killInThread, newRun, runShell, saveRun } from "./shell.ts";
 import { deleteSecret, validName } from "./vault.ts";
@@ -168,31 +169,7 @@ export function uniqueHandle(wanted: string, taken: Listener[]): string {
 // ── text ──────────────────────────────────────────────────────────────────────
 
 export function bangHelp(): string {
-  return [
-    "**Start and talk**",
-    "• `!new <task>`: start a session for a task. Options anywhere: `dir=` `model=` `mode=` `name=`",
-    "   e.g. `!new dir=~/work/api model=opus fix the failing tests`",
-    "• Reply in a session's thread to continue it. `name: task` reaches a session from anywhere.",
-    "• `/compact`, `/context`, `/regenloop:regenloop-run goal`: any Claude Code command, typed in a session's thread",
-    "",
-    "**Control a session** (in its thread, or add its name: `!model api opus`)",
-    "• `!status`: state, model, folder, context and current task",
-    "• `!context`: how full the context is · `!compact [focus]` · `!clear`",
-    "• `!model <name>` · `!mode default|acceptEdits|plan|auto`",
-    "• `!stop`: stop the current turn, keep the session · `!end`: close the session",
-    "• `!cd <folder>`: start over in another folder",
-    "",
-    "**On the computer, without a model**",
-    "• `$ <command>`: run a shell command (in the session's folder inside its thread). You confirm it first; `!kill` stops it.",
-    "• `!env` · `!env set NAME=value`: plain variables for new sessions and `$` commands",
-    "• `!secret` · `!secret set NAME`: keys and passwords, entered in a private form. Write `$NAME` to use one; the value is injected and masked, never shown to the model.",
-    "",
-    "**Everything else**",
-    "• `!sessions` · `!dirs` · `!help`",
-    "• In a channel: `@CC on Slack name: task`. On any message: ⋯ → *Send to a session*. The bot's *Home* tab shows every session with its controls.",
-    "",
-    "Model, mode, slash commands and `!stop` need a session started from Slack (`!new`); a terminal session can't be driven that way. Commands that change permissions, folders, hooks or settings are refused from Slack.",
-  ].join("\n");
+  return helpText(MARKDOWN);
 }
 
 function clip(text: string, max: number): string {

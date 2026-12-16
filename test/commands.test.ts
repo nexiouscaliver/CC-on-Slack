@@ -60,8 +60,10 @@ describe("/cc slash command", () => {
   });
 
   test("help is rendered in the right dialect for each surface", () => {
-    expect(helpText(MRKDWN)).toStartWith("*CC on Slack: commands*");
-    expect(helpText(MARKDOWN)).toStartWith("**CC on Slack: commands**");
+    expect(helpText(MRKDWN)).toContain("*CC on Slack*");
+    expect(helpText(MRKDWN)).not.toContain("**");
+    expect(helpText(MARKDOWN)).toContain("**CC on Slack**");
+    expect(helpText(MRKDWN, "/ccs")).toContain("/ccs send");
   });
 
   test("sessions shows idle and working sessions, and a bare /cc means sessions", () => {
