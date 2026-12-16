@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 import { appendFileSync, readFileSync } from "node:fs";
 import { loadAsk, newAskId, questionBlocks, questionsFallback, saveAsk, validateSpec, type AskState } from "./ask.ts";
+import { rewriteForSecrets, sessionContext } from "./secretsHook.ts";
+import { deleteSecret, loadSecrets, Masker, secretNames, setSecret, validName } from "./vault.ts";
 import { onAskUserQuestion, onPermissionRequest, type PermissionInput } from "./approve.ts";
 import { finishProgress, onNotification, onPostToolUse, onSessionEnd, onStop, type HookInput, type HookPort } from "./hooks.ts";
 import { fileURLToPath } from "node:url";
@@ -297,8 +299,18 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
           break;
         }
         case "pre-tool-use": {
+          const secrets = rewriteForSecrets(input as PermissionInput);
+          if (secrets) {
+            out(secrets);
+            break;
+          }
           if (!getToken("bot")) break;
           const d = await onAskUserQuestion(input as PermissionInput, botClient());
+          if (d) out(d);
+          break;
+        }
+        case "session-start": {
+          const d = sessionContext();
           if (d) out(d);
           break;
         }
@@ -331,6 +343,62 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     out(`forgot ${gone.length}`);
   },
 
+  /**
+   * Run a command with secrets in its environment and their values masked in
+   * its output: `cc-on-slack exec --secrets A,B -- <command...>`.
+   */
+  exec: async (args) => {
+    const sep = args.indexOf("--");
+    const at = args.indexOf("--secrets");
+    const names = at >= 0 && at < (sep < 0 ? args.length : sep) ? (args[at + 1] ?? "").split(",").filter(Boolean) : [];
+    const cmd = sep >= 0 ? args.slice(sep + 1) : [];
+    if (!cmd.length) die("usage: cc-on-slack exec --secrets NAME[,NAME] -- <command...>", 2);
+    const { values, missing } = loadSecrets(names);
+    if (missing.length) die(`no secret called ${missing.join(", ")} (cc-on-slack secret list)`, 2);
+    const proc = Bun.spawn(cmd, { env: { ...process.env, ...values }, stdin: "inherit", stdout: "pipe", stderr: "pipe" });
+    const pump = async (stream: ReadableStream<Uint8Array>, to: NodeJS.WriteStream) => {
+      const m = new Masker(values);
+      const dec = new TextDecoder();
+      for await (const chunk of stream) to.write(m.push(dec.decode(chunk, { stream: true })));
+      to.write(m.flush());
+    };
+    await Promise.all([pump(proc.stdout, process.stdout), pump(proc.stderr, process.stderr)]);
+    process.exit(await proc.exited);
+  },
+
+  /** Secrets: names in the config, values in the OS secret store. */
+  secret: async (args) => {
+    const [sub = "list", name] = args;
+    if (sub === "list") return out(secretNames());
+    if (!name || !validName(name)) die("usage: cc-on-slack secret set|rm NAME   (NAME: upper case, digits, _)", 2);
+    if (sub === "set") {
+      const value = await readStdin();
+      if (!value) die("pipe the value on stdin: cc-on-slack secret set NAME  (then paste, Enter, Ctrl-D)", 2);
+      return out(`stored ${name} in the ${setSecret(name, value)}`);
+    }
+    if (sub === "rm") return out(deleteSecret(name) ? `removed ${name}` : `no secret called ${name}`);
+    die("usage: cc-on-slack secret [list | set NAME | rm NAME]", 2);
+  },
+
+  /** Plain environment variables for sessions started from Slack and for $ commands. */
+  env: (args) => {
+    const [sub = "list", pair] = args;
+    if (sub === "list") return out(loadConfig().env);
+    if (sub === "set" && pair && /^[A-Za-z_][A-Za-z0-9_]*=/.test(pair)) {
+      const [k, ...v] = pair.split("=");
+      updateConfig((c) => ({ ...c, env: { ...c.env, [k as string]: v.join("=") } }));
+      return out(`set ${k}`);
+    }
+    if (sub === "unset" && pair) {
+      updateConfig((c) => {
+        const { [pair]: _gone, ...env } = c.env;
+        return { ...c, env };
+      });
+      return out(`unset ${pair}`);
+    }
+    die("usage: cc-on-slack env [list | set NAME=value | unset NAME]", 2);
+  },
+
   /** Settings only the computer may change. */
   config: (args) => {
     const [key, value] = args;
@@ -347,6 +415,10 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
       const name = value.replace(/^\//, "");
       updateConfig((c) => ({ ...c, slashAllow: c.slashAllow.filter((x) => x !== name) }));
       return out(`/${name} no longer runs from Slack`);
+    }
+    if (key === "shell-confirm" && (value === "on" || value === "off")) {
+      updateConfig((c) => ({ ...c, shellConfirm: value === "on" }));
+      return out(`confirm $ commands from Slack: ${value}`);
     }
     if (key === "default-model" || key === "default-mode") {
       updateConfig((c) => ({ ...c, [key === "default-model" ? "defaultModel" : "defaultMode"]: value || undefined }));
@@ -545,6 +617,9 @@ Machine commands:
   forget <handle>              remove a stale listener
   dirs [list|root|unroot|add|rm|default]
                                folders sessions started from Slack may use
+  env [list | set NAME=value | unset NAME]
+  secret [list | set NAME | rm NAME]   value on stdin; kept in the OS secret store
+  exec --secrets A,B -- <cmd>  run with secrets injected and masked in the output
   config [allow-unsafe-modes on|off | slash-allow <cmd> | default-model <m> | default-mode <m>]
   daemon [stop|restart|status] run (foreground) or manage the daemon`),
 };

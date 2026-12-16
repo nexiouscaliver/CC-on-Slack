@@ -10,7 +10,9 @@ import {
   transcriptPath,
   type AgentRow,
 } from "./claude.ts";
-import { loadConfig, type Config } from "./config.ts";
+import { loadConfig, updateConfig, type Config } from "./config.ts";
+import { confirmBlocks, killInThread, newRun, runShell, saveRun } from "./shell.ts";
+import { deleteSecret, validName } from "./vault.ts";
 import { pidAlive } from "./fsutil.ts";
 import {
   allListeners,
@@ -103,7 +105,9 @@ export function parseBang(text: string): Bang | undefined {
   const m = /^\s*!([A-Za-z][\w-]*)\s*([\s\S]*)$/.exec(text);
   if (!m?.[1]) return undefined;
   const { opts, rest } = parseOptions(m[2] ?? "");
-  return { cmd: m[1].toLowerCase(), opts, rest: m[1].toLowerCase() === "sh" ? (m[2] ?? "").trim() : rest };
+  // These take their text as typed: `name=` or `dir=` there is data, not an option.
+  const raw = ["sh", "env", "secret"].includes(m[1].toLowerCase());
+  return { cmd: m[1].toLowerCase(), opts: raw ? {} : opts, rest: raw ? (m[2] ?? "").trim() : rest };
 }
 
 /** A message that is a Claude Code slash command: `/compact`, `/regenloop:regenloop-run goal`. */
@@ -178,6 +182,11 @@ export function bangHelp(): string {
     "• `!stop`: stop the current turn, keep the session · `!end`: close the session",
     "• `!cd <folder>`: start over in another folder",
     "",
+    "**On the computer, without a model**",
+    "• `$ <command>`: run a shell command (in the session's folder inside its thread). You confirm it first; `!kill` stops it.",
+    "• `!env` · `!env set NAME=value`: plain variables for new sessions and `$` commands",
+    "• `!secret` · `!secret set NAME`: keys and passwords, entered in a private form. Write `$NAME` to use one; the value is injected and masked, never shown to the model.",
+    "",
     "**Everything else**",
     "• `!sessions` · `!dirs` · `!help`",
     "",
@@ -215,6 +224,9 @@ function stateOf(row: AgentRow | undefined): string {
 export interface ControlPort {
   postMarkdown(channel: string, markdown: string, threadTs?: string): Promise<string[]>;
   react(channel: string, ts: string, name: string): Promise<void>;
+  postBlocks?(channel: string, blocks: unknown[], text: string, threadTs?: string): Promise<string>;
+  update?(channel: string, ts: string, text: string, blocks?: unknown[]): Promise<void>;
+  uploadText?(channel: string, name: string, text: string, threadTs?: string, comment?: string): Promise<void>;
 }
 
 export interface ControlDeps {
@@ -454,6 +466,84 @@ export function createControl(deps: ControlDeps) {
       case "start":
         await startSession(w, b);
         return;
+
+      case "env": {
+        const [sub = "", ...more] = b.rest.split(/\s+/);
+        const arg = more.join(" ");
+        if (!sub || sub === "list") {
+          const names = Object.entries(cfg.env);
+          return reply(w, names.length ? `**Environment variables** (sessions from Slack and \`$\` commands):\n${names.map(([k, v]) => `• \`${k}\` = \`${v}\``).join("\n")}` : "No environment variables. `!env set NAME=value` adds one; use `!secret` for keys and passwords.");
+        }
+        if (sub === "set" && /^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) {
+          const [k, ...v] = arg.split("=");
+          updateConfig((c) => ({ ...c, env: { ...c.env, [k as string]: v.join("=") } }));
+          return reply(w, `✅ \`${k}\` set. Sessions started from now on get it, and so do \`$\` commands. Anything secret belongs in \`!secret\` instead: this value is visible to sessions.`);
+        }
+        if (sub === "unset" && arg) {
+          updateConfig((c) => {
+            const { [arg]: _gone, ...env } = c.env;
+            return { ...c, env };
+          });
+          return reply(w, `✅ \`${arg}\` removed.`);
+        }
+        return reply(w, "Usage: `!env`, `!env set NAME=value`, `!env unset NAME`");
+      }
+
+      case "secret":
+      case "secrets": {
+        const [sub = "", name = ""] = b.rest.split(/\s+/);
+        if (!sub || sub === "list") {
+          return reply(w, cfg.secrets.length ? `🔑 **Secrets:** ${cfg.secrets.map((n) => `\`${n}\``).join(", ")}\nWrite \`$NAME\` in a task or a \`$\` command; the value is injected when a command runs and masked in its output.` : "🔑 No secrets yet. `!secret set NAME` adds one.");
+        }
+        if (!validName(name)) return reply(w, "A secret name is upper case letters, digits and `_`, starting with a letter: `!secret set GITHUB_TOKEN`.");
+        if (sub === "set") {
+          if (!port.postBlocks) return reply(w, "Set it on the computer: `cc-on-slack secret set " + name + "`");
+          await port.postBlocks(
+            w.channel,
+            [
+              { type: "section", text: { type: "mrkdwn", text: `🔑 *Set \`${name}\`*\nThe value goes into a private form, straight to the computer's secret store. Never paste it in a message.` } },
+              { type: "actions", elements: [{ type: "button", action_id: "secret_open", value: JSON.stringify({ name, channel: w.channel, threadTs: w.threadTs ?? w.ts }), style: "primary", text: { type: "plain_text", text: `Enter ${name}` } }] },
+            ],
+            `Set ${name}`,
+            w.threadTs ?? w.ts,
+          );
+          return;
+        }
+        if (sub === "rm" || sub === "unset") return reply(w, deleteSecret(name) ? `🗑️ \`${name}\` removed.` : `No secret called \`${name}\`.`);
+        return reply(w, "Usage: `!secret`, `!secret set NAME`, `!secret rm NAME`");
+      }
+
+      case "sh": {
+        let command = b.rest;
+        let dirOpt: string | undefined;
+        const lead = /^dir=(?:"([^"]+)"|(\S+))\s+([\s\S]+)$/.exec(command);
+        if (lead) {
+          dirOpt = lead[1] ?? lead[2];
+          command = lead[3] ?? "";
+        }
+        if (!command.trim()) return reply(w, "Usage: `$ <command>` or `!sh [dir=<folder>] <command>`");
+        let cwd: string;
+        if (!dirOpt && w.owner) cwd = w.owner.cwd;
+        else {
+          const d = resolveDir(dirOpt, cfg);
+          if (!d.ok) return reply(w, `❌ ${d.text}`);
+          cwd = d.path;
+        }
+        if (!port.postBlocks || !port.update) return reply(w, "Shell commands need the full Slack client.");
+        const shellPort = port as Required<ControlPort>;
+        const r = newRun(command.trim(), cwd, w.channel, w.threadTs ?? w.ts, w.user);
+        if (!cfg.shellConfirm) {
+          saveRun(r);
+          void runShell(r, shellPort, log).catch((err) => log(`shell: ${(err as Error).message}`));
+          return;
+        }
+        r.messageTs = await shellPort.postBlocks(w.channel, confirmBlocks(r), `Run ${r.command}?`, r.threadTs);
+        saveRun(r);
+        return;
+      }
+
+      case "kill":
+        return reply(w, killInThread(w.threadTs ?? w.ts) ? "🛑 Stopped the command running in this thread." : "No command is running in this thread.");
 
       case "dirs": {
         const lines = [

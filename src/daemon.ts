@@ -3,7 +3,7 @@ import { openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { decideAccess, isPersonDm, issuePairing, type SlackMessageEvent } from "./access.ts";
 import { pruneAsks } from "./ask.ts";
-import { createInteractionHandler, respondViaUrl } from "./interact.ts";
+import { createExtraActions, createInteractionHandler, respondViaUrl } from "./interact.ts";
 import { handleSlash, helpText, MARKDOWN, sessionsText, statusText, type SlashPayload } from "./commands.ts";
 import { loadConfig, updateConfig } from "./config.ts";
 import { ensureDir, pidAlive } from "./fsutil.ts";
@@ -113,6 +113,7 @@ export async function runDaemon(): Promise<void> {
   const onInteractive = createInteractionHandler(
     { update: (c, ts, text, blocks) => bot.update(c, ts, text, blocks), respond: respondViaUrl },
     log,
+    createExtraActions(bot, log),
   );
   pruneAsks();
   const socket = new SocketModeClient(app, { onEvent, onSlashCommand, onInteractive, log });
@@ -207,7 +208,8 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
     }
 
     const owner = ev.thread_ts ? live.find((l) => l.threads[ev.thread_ts as string] !== undefined) : undefined;
-    const bang = parseBang(text);
+    // `$ git push` is a shell command, the same as `!sh git push`.
+    const bang = parseBang(text) ?? (/^\$\s+\S/.test(text) ? { cmd: "sh", opts: {}, rest: text.replace(/^\$\s+/, "") } : undefined);
     if (bang) {
       if (["sessions", "ls", "list"].includes(bang.cmd)) {
         await bot.postMarkdown(ev.channel, sessionsText(listeners, MARKDOWN), ev.thread_ts ?? ev.ts);

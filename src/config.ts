@@ -44,6 +44,8 @@ export interface Config {
   allowUnsafeModes?: boolean;
   /** Extra slash commands Slack may run, besides the safe built-ins and plugin commands. */
   slashAllow: string[];
+  /** Ask before running a `$` command from Slack. On unless turned off on the computer. */
+  shellConfirm: boolean;
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -55,6 +57,7 @@ export const DEFAULT_CONFIG: Config = {
   env: {},
   secrets: [],
   slashAllow: [],
+  shellConfirm: true,
 };
 
 const isRecord = (v: unknown): v is Record<string, string> =>
@@ -80,6 +83,7 @@ export function loadConfig(): Config {
     pluginDir: typeof raw.pluginDir === "string" ? raw.pluginDir : undefined,
     allowUnsafeModes: raw.allowUnsafeModes === true,
     slashAllow: isStrings(raw.slashAllow) ? raw.slashAllow : [],
+    shellConfirm: raw.shellConfirm !== false,
   };
 }
 

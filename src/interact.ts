@@ -1,6 +1,8 @@
 import { decidedBlocks, loadApproval, saveApproval, verdictText, type Decision } from "./approve.ts";
 import { answeredBlocks, answersText, loadAsk, readAnswers, saveAsk } from "./ask.ts";
 import { loadConfig } from "./config.ts";
+import { decidedShellBlocks, loadRun, runShell, saveRun, type ShellPort } from "./shell.ts";
+import { setSecret, validName } from "./vault.ts";
 import { pidAlive } from "./fsutil.ts";
 import { updateListener } from "./registry.ts";
 import { appendEvent } from "./spool.ts";
@@ -16,6 +18,8 @@ interface BlockActionsPayload {
   type?: string;
   user?: { id: string };
   response_url?: string;
+  trigger_id?: string;
+  view?: { callback_id?: string; private_metadata?: string; state?: { values?: Record<string, Record<string, { value?: string }>> } };
   actions?: Array<{ action_id: string; block_id?: string; value?: string; action_ts?: string }>;
   state?: { values?: Record<string, Record<string, never>> };
 }
@@ -35,10 +39,24 @@ export async function respondViaUrl(responseUrl: string, text: string): Promise<
  * replaces the question with the answers, and delivers them to the session that
  * asked: straight to a waiting `cc-on-slack ask --wait`, else through the watcher.
  */
-export function createInteractionHandler(port: InteractPort, log: (line: string) => void) {
+/** Buttons and forms beyond questions and approvals: secrets and shell commands. */
+export interface ExtraActions {
+  /** Return true when the click was handled. */
+  onAction(action: { action_id: string; value?: string }, p: BlockActionsPayload): Promise<boolean>;
+  onViewSubmission(p: BlockActionsPayload): Promise<void>;
+}
+
+export function createInteractionHandler(port: InteractPort, log: (line: string) => void, extra?: ExtraActions) {
   return async (raw: Record<string, unknown>): Promise<void> => {
     const p = raw as BlockActionsPayload;
+    if (p.type === "view_submission" && p.user && extra) {
+      if (!loadConfig().allowlist.includes(p.user.id)) return log(`form ignored: ${p.user.id} is not on the allowlist`);
+      return extra.onViewSubmission(p);
+    }
     if (p.type !== "block_actions" || !p.user || !p.actions?.length) return;
+    if (extra && loadConfig().allowlist.includes(p.user.id)) {
+      for (const a of p.actions) if (await extra.onAction(a, p)) return;
+    }
     const respond = (text: string) =>
       p.response_url ? port.respond(p.response_url, text).catch((err) => log(`respond: ${(err as Error).message}`)) : Promise.resolve();
     const perm = p.actions.find((a) => a.action_id.startsWith("perm_"));
@@ -106,5 +124,82 @@ export function createInteractionHandler(port: InteractPort, log: (line: string)
     }
     // The session is no longer waiting on the user.
     updateListener(state.sessionId, (l) => (l.current ? { ...l, current: { ...l.current, waiting: false, note: "answers received" } } : l));
+  };
+}
+
+/** What the extra actions need from Slack. */
+export interface ExtraPort extends ShellPort {
+  openView(triggerId: string, view: unknown): Promise<void>;
+}
+
+/**
+ * Secret entry and shell-command confirmation. A secret's value arrives in a
+ * modal's submission over Socket Mode: it never appears in a message, and the
+ * bot only confirms the name.
+ */
+export function createExtraActions(port: ExtraPort, log: (line: string) => void): ExtraActions {
+  return {
+    async onAction(action, p) {
+      if (action.action_id === "secret_open" && p.trigger_id) {
+        let meta: { name?: string; channel?: string; threadTs?: string } = {};
+        try {
+          meta = JSON.parse(action.value ?? "{}");
+        } catch {
+          return true;
+        }
+        if (!meta.name || !validName(meta.name)) return true;
+        await port.openView(p.trigger_id, {
+          type: "modal",
+          callback_id: "secret_set",
+          private_metadata: JSON.stringify(meta),
+          title: { type: "plain_text", text: "Set a secret" },
+          submit: { type: "plain_text", text: "Save" },
+          close: { type: "plain_text", text: "Cancel" },
+          blocks: [
+            {
+              type: "input",
+              block_id: "v",
+              label: { type: "plain_text", text: meta.name },
+              element: { type: "plain_text_input", action_id: "value", placeholder: { type: "plain_text", text: "Paste the value" } },
+              hint: { type: "plain_text", text: `Saved in the computer's secret store. Sessions can use it as $${meta.name} but never see it.` },
+            },
+          ],
+        });
+        return true;
+      }
+      if (action.action_id === "sh_run" || action.action_id === "sh_cancel") {
+        const r = loadRun(action.value ?? "");
+        if (!r || r.status !== "asked") return true;
+        if (action.action_id === "sh_cancel") {
+          saveRun({ ...r, status: "cancelled" });
+          if (r.messageTs) await port.update(r.channel, r.messageTs, "Cancelled", decidedShellBlocks(r, `Cancelled by <@${p.user?.id}>`)).catch(() => {});
+          return true;
+        }
+        saveRun({ ...r, status: "running" });
+        if (r.messageTs) await port.update(r.channel, r.messageTs, "Running", decidedShellBlocks(r, `▶️ Started by <@${p.user?.id}>`)).catch(() => {});
+        void runShell(r, port, log).catch((err) => log(`shell ${r.id}: ${(err as Error).message}`));
+        return true;
+      }
+      return false;
+    },
+
+    async onViewSubmission(p) {
+      if (p.view?.callback_id !== "secret_set") return;
+      let meta: { name?: string; channel?: string; threadTs?: string } = {};
+      try {
+        meta = JSON.parse(p.view.private_metadata ?? "{}");
+      } catch {
+        return;
+      }
+      const value = p.view.state?.values?.v?.value?.value ?? "";
+      if (!meta.name || !validName(meta.name) || !value) return;
+      const where = setSecret(meta.name, value);
+      log(`secret ${meta.name} set (${where})`);
+      if (meta.channel) {
+        await port
+          .postMarkdown(meta.channel, `🔑 \`${meta.name}\` saved in the ${where === "keychain" ? "computer's secret store" : "secrets file (mode 600)"}. Use it as \`$${meta.name}\`.`, meta.threadTs)
+          .catch(() => {});
+      }
+    },
   };
 }
