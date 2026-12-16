@@ -93,6 +93,17 @@ describe("message handler", () => {
       expect(bot.posts[1]!.text).toContain("CC on Slack");
     });
 
+    test("`sessions` inside a thread is still answered by the bot; `help` there goes to the session", async () => {
+      const now = Date.now();
+      saveListener(listener("alpha", { sessionId: "sess-a", threads: { "500.1": now } }));
+      await handle(dm("U1", "sessions", { thread_ts: "500.1" }));
+      expect(readFrom(0).events).toHaveLength(0);
+      expect(bot.posts[0]!.text).toContain("alpha");
+      expect(bot.posts[0]!.threadTs).toBe("500.1");
+      await handle(dm("U1", "help", { thread_ts: "500.1" }));
+      expect(readFrom(0).events.map((e) => e.text)).toEqual(["help"]);
+    });
+
     test("nobody listening gets a hint", async () => {
       await handle(dm("U1", "anyone?"));
       expect(bot.posts[0]!.text).toContain("No session is listening");

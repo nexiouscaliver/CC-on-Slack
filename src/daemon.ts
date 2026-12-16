@@ -165,14 +165,16 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void) 
     const text = (ev.text ?? "").trim();
     const live = allListeners().filter((l) => isLive(l));
     const word = text.toLowerCase();
-    if (!ev.thread_ts && (word === "help" || word === "sessions")) {
+    // `sessions` is answered by the bot anywhere; `help` only as a new message, because
+    // "help" inside a thread is more likely a question for the session working there.
+    if (word === "sessions" || (word === "help" && !ev.thread_ts)) {
       const body =
         word === "help"
           ? HELP
           : live.length
             ? `**Listening now:**\n${listOf(live)}`
             : "📭 No session is listening. Run `/cc-on-slack:inbox` in a Claude Code session.";
-      await bot.postMarkdown(ev.channel, body, ev.ts);
+      await bot.postMarkdown(ev.channel, body, ev.thread_ts ?? ev.ts);
       return;
     }
 
