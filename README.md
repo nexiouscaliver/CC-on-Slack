@@ -35,6 +35,8 @@ session "api":     ✅ Fixed in src/billing/webhooks.py, tests green.
 - **Zero cost while idle.** Slack pushes messages over Socket Mode. Nothing polls Slack and no session spends tokens waiting.
 - **Names you don't have to type out.** A session is named after its title (or a name you choose). Any unique beginning of the name works: `api:` for `api-migration-tests`. With one session listening you can skip the name.
 - **Threads are conversations.** Reply in a thread and it goes back to the session that answered there.
+- **Clickable questions.** A session can ask you to choose, like Claude Code's own questions: radio buttons or checkboxes, recommended options pre-selected, one **Submit**.
+- **Updates you can count on.** Plugin hooks keep a live progress message in the thread, announce permission prompts, and make sure every task ends with a report, whatever the model decides.
 - **Locked to you.** The first person to DM the bot gets a pairing code that only someone at your terminal can confirm. After that, everyone else is ignored.
 - **Works on free and paid Slack.** You create your own small Slack app from the bundled manifest, so nothing goes through a third-party server and Slack's limits on unlisted apps don't apply.
 - **No dependencies.** TypeScript on [Bun](https://bun.sh), using only Slack's Web API and Socket Mode.
@@ -125,7 +127,17 @@ Run `/cc-on-slack:setup` in a session and it walks you through these steps, or d
 | `sessions`, `status`, `help` | Answered by the bot; no session wakes |
 | `my-name: stop` | That session stops listening |
 
-The session reacts 👀 when the message arrives and ✅, ❌ or ⏸ when it is done, failed, or waiting on you. While it works, it keeps a short progress note that `/cc sessions` shows.
+The session reacts 👀 when the message arrives and ✅, ❌ or ⏸ when it is done, failed, or waiting on you.
+
+### What you see in a task's thread
+
+| When | What appears | Who makes sure |
+|---|---|---|
+| The session starts working | 🔵 a progress message: time, steps, the latest actions, the session's own note. It is edited in place, at most every 20 seconds. | `PostToolUse` hook |
+| It needs a decision | A question with radio buttons or checkboxes; your choice goes straight back to the session | the `inbox` skill (`cc-on-slack ask`) |
+| It hits a permission prompt | ⏸ *Needs you in the terminal* with the prompt | `Notification` hook |
+| It finishes | Its report, ✅ or ❌ on your message, and the progress message turns into ✅ *Done* | `Stop` hook: a turn cannot end with the task open; if the model still sends no report, the hook posts its last message |
+| The session closes mid-task | 📴 *closed before finishing* | `SessionEnd` hook |
 
 ## Security
 
@@ -141,7 +153,7 @@ See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerab
 ## Limits
 
 - A session receives messages only while it is open.
-- Permission prompts still appear in the terminal (Slack approvals are planned).
+- Permission prompts are announced in Slack but answered in the terminal (approving from Slack is planned).
 - Attachments you send are passed by name only for now.
 
 ## Roadmap
