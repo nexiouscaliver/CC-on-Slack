@@ -40,6 +40,10 @@ export interface Config {
   secrets: string[];
   /** Load the plugin from here in sessions started from Slack, when it is not installed. */
   pluginDir?: string;
+  /** Allow `mode=bypassPermissions` / `dontAsk` from Slack. Off unless set on the computer. */
+  allowUnsafeModes?: boolean;
+  /** Extra slash commands Slack may run, besides the safe built-ins and plugin commands. */
+  slashAllow: string[];
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -50,6 +54,7 @@ export const DEFAULT_CONFIG: Config = {
   dirs: {},
   env: {},
   secrets: [],
+  slashAllow: [],
 };
 
 const isRecord = (v: unknown): v is Record<string, string> =>
@@ -73,6 +78,8 @@ export function loadConfig(): Config {
     env: isRecord(raw.env) ? raw.env : {},
     secrets: isStrings(raw.secrets) ? raw.secrets : [],
     pluginDir: typeof raw.pluginDir === "string" ? raw.pluginDir : undefined,
+    allowUnsafeModes: raw.allowUnsafeModes === true,
+    slashAllow: isStrings(raw.slashAllow) ? raw.slashAllow : [],
   };
 }
 

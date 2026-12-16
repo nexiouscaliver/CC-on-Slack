@@ -47,6 +47,36 @@ export interface Bang {
 }
 
 const MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];
+/** Modes that skip permission checks: only when `allowUnsafeModes` is set on the computer. */
+const UNSAFE_MODES = new Set(["dontAsk", "bypassPermissions"]);
+
+export function modeProblem(mode: string | undefined, cfg: Config): string | undefined {
+  if (!mode) return undefined;
+  if (!MODES.includes(mode)) return `Unknown mode \`${mode}\`. One of: ${MODES.filter((m) => !UNSAFE_MODES.has(m) || cfg.allowUnsafeModes).map((m) => `\`${m}\``).join(", ")}`;
+  if (UNSAFE_MODES.has(mode) && !cfg.allowUnsafeModes) {
+    return `\`${mode}\` skips permission checks, so Slack can't choose it unless you allow it on the computer: \`cc-on-slack config allow-unsafe-modes on\`.`;
+  }
+  return undefined;
+}
+
+/**
+ * Built-in commands safe to run from Slack: they read state or manage the
+ * conversation. Anything that changes permissions, folders, hooks, settings,
+ * MCP servers, plugins or sign-in (/permissions, /add-dir, /hooks, /config,
+ * /mcp, /plugin, /login…) is refused. Plugin commands (`/plugin:command`)
+ * are allowed; more can be added with `cc-on-slack config slash-allow <name>`.
+ */
+export const SAFE_SLASH = new Set([
+  "compact", "context", "clear", "cost", "usage", "recap", "review", "security-review", "init",
+  "todos", "status", "help", "effort", "fast", "rename", "memory", "export", "release-notes", "doctor",
+]);
+
+export function slashProblem(command: string, cfg: Config): string | undefined {
+  const name = /^\/([\w:.-]+)/.exec(command.trim())?.[1] ?? "";
+  if (name.includes(":")) return undefined;
+  if (SAFE_SLASH.has(name) || cfg.slashAllow.includes(name)) return undefined;
+  return `\`/${name}\` can't be run from Slack: it could change what the session is allowed to do. Run it in a terminal, or allow it on the computer with \`cc-on-slack config slash-allow ${name}\`.`;
+}
 
 /** Read `key=value` and `key="a value"` options for the known keys, anywhere in the text. */
 export function parseOptions(text: string): { opts: Partial<Record<OptionKey, string>>; rest: string } {
@@ -77,7 +107,7 @@ export function isSlashCommand(text: string): boolean {
 // ── folders ───────────────────────────────────────────────────────────────────
 
 export function roots(cfg: Config): string[] {
-  return (cfg.roots.length ? cfg.roots : [homedir()]).map(expandHome);
+  return cfg.roots.map(expandHome);
 }
 
 export function expandHome(p: string): string {
@@ -95,6 +125,9 @@ function within(path: string, root: string): boolean {
  */
 export function resolveDir(input: string | undefined, cfg: Config): { ok: true; path: string } | { ok: false; text: string } {
   const allowed = roots(cfg).map((r) => (existsSync(r) ? realpathSync(r) : r));
+  if (!allowed.length) {
+    return { ok: false, text: "No folder is allowed for sessions from Slack yet. On the computer, run `cc-on-slack dirs root <folder>` (for example your projects folder)." };
+  }
   const raw = input?.trim() || cfg.defaultDir || allowed[0] || homedir();
   const aliased = cfg.dirs[raw] ?? raw;
   const expanded = expandHome(aliased);
@@ -141,7 +174,7 @@ export function bangHelp(): string {
     "**Everything else**",
     "• `!sessions` · `!dirs` · `!help`",
     "",
-    "Model, mode, slash commands and `!stop` need a session started from Slack (`!new`); a terminal session can't be driven that way.",
+    "Model, mode, slash commands and `!stop` need a session started from Slack (`!new`); a terminal session can't be driven that way. Commands that change permissions, folders, hooks or settings are refused from Slack.",
   ].join("\n");
 }
 
@@ -264,6 +297,8 @@ export function createControl(deps: ControlDeps) {
     if (model) return changeOption(w, l, { model }); // /model would also change the user's default model
     const blocked = managedOnly(l, "a slash command");
     if (blocked) return reply(w, blocked);
+    const refused = slashProblem(command, loadConfig());
+    if (refused) return reply(w, `🔒 ${refused}`);
     await exclusive(w, l, command.split(/\s+/)[0] ?? command, async () => {
       await reply(w, `⚙️ Running \`${clip(command, 80)}\` in \`${l.handle}\`…`);
       const file = transcriptPath(l.cwd, l.sessionId);
@@ -289,7 +324,8 @@ export function createControl(deps: ControlDeps) {
 
   /** Change model or mode: Claude Code continues the conversation in a copy under a new id. */
   async function changeOption(w: Where, l: Listener, change: { model?: string; mode?: string }): Promise<void> {
-    if (change.mode && !MODES.includes(change.mode)) return reply(w, `Unknown mode \`${change.mode}\`. One of: ${MODES.map((m) => `\`${m}\``).join(", ")}`);
+    const bad = modeProblem(change.mode, loadConfig());
+    if (bad) return reply(w, `🔒 ${bad}`);
     const blocked = managedOnly(l, change.model ? "changing the model" : "changing the mode");
     if (blocked) return reply(w, blocked);
     const what = change.model ? `model → ${change.model}` : `mode → ${change.mode}`;
@@ -327,8 +363,9 @@ export function createControl(deps: ControlDeps) {
     }
     const model = b.opts.model || cfg.defaultModel;
     const mode = b.opts.mode || cfg.defaultMode;
-    if (mode && !MODES.includes(mode)) {
-      await reply(w, `Unknown mode \`${mode}\`. One of: ${MODES.map((m) => `\`${m}\``).join(", ")}`);
+    const bad = modeProblem(mode, cfg);
+    if (bad) {
+      await reply(w, `🔒 ${bad}`);
       return undefined;
     }
     const handle = opts.handle ?? uniqueHandle(b.opts.name || basename(dir.path), allListeners());
@@ -405,8 +442,8 @@ export function createControl(deps: ControlDeps) {
 
       case "dirs": {
         const lines = [
-          `**Allowed folders:** ${roots(cfg).map((r) => `\`${shortPath(r)}\``).join(", ")}`,
-          `**Default:** \`${shortPath(cfg.defaultDir ? expandHome(cfg.defaultDir) : (roots(cfg)[0] ?? homedir()))}\``,
+          `**Allowed folders:** ${roots(cfg).map((r) => `\`${shortPath(r)}\``).join(", ") || "none yet"}`,
+          `**Default:** ${cfg.defaultDir || roots(cfg)[0] ? `\`${shortPath(cfg.defaultDir ? expandHome(cfg.defaultDir) : (roots(cfg)[0] as string))}\`` : "none"}`,
           Object.keys(cfg.dirs).length
             ? `**Short names:** ${Object.entries(cfg.dirs).map(([k, v]) => `\`${k}\` → \`${shortPath(expandHome(v))}\``).join(", ")}`
             : "**Short names:** none",

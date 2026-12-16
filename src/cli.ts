@@ -318,6 +318,34 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     out(`forgot ${gone.length}`);
   },
 
+  /** Settings only the computer may change. */
+  config: (args) => {
+    const [key, value] = args;
+    if (key === "allow-unsafe-modes" && (value === "on" || value === "off")) {
+      updateConfig((c) => ({ ...c, allowUnsafeModes: value === "on" }));
+      return out(`bypassPermissions/dontAsk from Slack: ${value}`);
+    }
+    if (key === "slash-allow" && value) {
+      const name = value.replace(/^\//, "");
+      updateConfig((c) => ({ ...c, slashAllow: [...new Set([...c.slashAllow, name])] }));
+      return out(`/${name} may run from Slack`);
+    }
+    if (key === "slash-deny" && value) {
+      const name = value.replace(/^\//, "");
+      updateConfig((c) => ({ ...c, slashAllow: c.slashAllow.filter((x) => x !== name) }));
+      return out(`/${name} no longer runs from Slack`);
+    }
+    if (key === "default-model" || key === "default-mode") {
+      updateConfig((c) => ({ ...c, [key === "default-model" ? "defaultModel" : "defaultMode"]: value || undefined }));
+      return out(`${key}: ${value ?? "(none)"}`);
+    }
+    if (!key) {
+      const c = loadConfig();
+      return out({ allowUnsafeModes: !!c.allowUnsafeModes, slashAllow: c.slashAllow, defaultModel: c.defaultModel, defaultMode: c.defaultMode });
+    }
+    die("usage: cc-on-slack config [allow-unsafe-modes on|off | slash-allow <cmd> | slash-deny <cmd> | default-model <m> | default-mode <m>]", 2);
+  },
+
   /** Folders sessions started from Slack may use: roots, short names and the default. */
   dirs: (args) => {
     const [sub = "list", a, b] = args;
@@ -504,6 +532,7 @@ Machine commands:
   forget <handle>              remove a stale listener
   dirs [list|root|unroot|add|rm|default]
                                folders sessions started from Slack may use
+  config [allow-unsafe-modes on|off | slash-allow <cmd> | default-model <m> | default-mode <m>]
   daemon [stop|restart|status] run (foreground) or manage the daemon`),
 };
 

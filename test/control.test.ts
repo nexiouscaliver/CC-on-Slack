@@ -8,6 +8,8 @@ import {
   createControl,
   isSlashCommand,
   MANAGED_PROMPT,
+  modeProblem,
+  slashProblem,
   parseBang,
   parseOptions,
   resolveDir,
@@ -39,6 +41,34 @@ describe("parsing", () => {
     expect(isSlashCommand("/context")).toBe(true);
     expect(isSlashCommand("/usr/bin/env is broken")).toBe(false);
     expect(isSlashCommand("run /compact")).toBe(false);
+  });
+});
+
+describe("what Slack may not do", () => {
+  const cfg = (over: Partial<Config> = {}): Config => ({ ...DEFAULT_CONFIG, ...over });
+
+  test("only safe built-in and plugin slash commands", () => {
+    for (const ok of ["/compact keep notes", "/context", "/clear", "/regenloop:regenloop-run fix it"]) {
+      expect(slashProblem(ok, cfg())).toBeUndefined();
+    }
+    for (const bad of ["/permissions", "/add-dir /", "/hooks", "/config", "/mcp", "/login", "/plugin install x", "/my-command"]) {
+      expect(slashProblem(bad, cfg())).toBeString();
+    }
+    expect(slashProblem("/my-command", cfg({ slashAllow: ["my-command"] }))).toBeUndefined();
+  });
+
+  test("modes that skip permission checks need a local opt-in", () => {
+    expect(modeProblem("plan", cfg())).toBeUndefined();
+    expect(modeProblem("bypassPermissions", cfg())).toContain("allow-unsafe-modes");
+    expect(modeProblem("dontAsk", cfg())).toContain("allow-unsafe-modes");
+    expect(modeProblem("bypassPermissions", cfg({ allowUnsafeModes: true }))).toBeUndefined();
+    expect(modeProblem("yolo", cfg())).toContain("Unknown mode");
+  });
+
+  test("no folder is allowed until one is set on the computer", () => {
+    const r = resolveDir(undefined, cfg());
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.text).toContain("dirs root");
   });
 });
 
@@ -245,6 +275,21 @@ describe("control", () => {
     await control.runSlash(where, term, "/compact");
     expect(port.last()).toContain("runs in a terminal");
     expect(fake.calls.filter((c) => c.args[0] !== "agents")).toEqual([]);
+  });
+
+  test("!new mode=bypassPermissions is refused without the local opt-in", async () => {
+    await control.handle(parseBang("!new mode=bypassPermissions do it") as never, where);
+    expect(fake.calls.some((c) => c.args[0] === "--bg")).toBe(false);
+    expect(port.last()).toContain("allow-unsafe-modes");
+  });
+
+  test("a dangerous slash command is refused before the session is touched", async () => {
+    await control.handle(parseBang("!new name=api") as never, where);
+    const l = allListeners()[0];
+    if (!l) throw new Error("no listener");
+    await control.runSlash({ ...where, threadTs: "100.1" }, l, "/add-dir /");
+    expect(fake.calls.some((c) => c.args[0] === "stop" || c.args[0] === "--resume")).toBe(false);
+    expect(port.last()).toContain("can't be run from Slack");
   });
 
   test("a session in the middle of a turn is not interrupted by a control command", async () => {
