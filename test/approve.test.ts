@@ -116,6 +116,42 @@ describe("approvals", () => {
     expect(port.updates.map((u) => u.text)).toEqual(["⌛ No answer in time", "⌛ No answer in time"]);
   });
 
+  test("a long command with no way to attach it offers only Deny, and a forged Allow is refused", async () => {
+    saveListener(listener("api", { kind: "managed", bgId: "aaaa1111", current: task }));
+    const pending = onPermissionRequest(input("sid-api", { tool_input: { command: `echo ${"x".repeat(3000)}` } }), port, { waitMs: 300, tick: 5 });
+    await Bun.sleep(20);
+    const blocks = JSON.stringify(port.posted[0]?.blocks);
+    expect(blocks).not.toContain("perm_allow");
+    const id = postedValue(port, "perm_deny");
+    const notes: string[] = [];
+    const handler = createInteractionHandler({ update: async () => {}, respond: async (_u, t) => void notes.push(t) }, () => {});
+    await handler({ type: "block_actions", user: { id: "U1" }, response_url: "https://x", actions: [{ action_id: "perm_allow", value: id }] });
+    expect(notes[0]).toContain("not offered");
+    expect(loadApproval(id)?.status).toBe("open");
+    await pending;
+  });
+
+  test("a long command is attached in full when uploads work, and can then be allowed", async () => {
+    saveListener(listener("api", { kind: "managed", bgId: "aaaa1111", current: task }));
+    const files: string[] = [];
+    const up = Object.assign(port, { uploadText: async (_c: string, _n: string, text: string) => void files.push(text) });
+    const pending = onPermissionRequest(input("sid-api", { tool_input: { command: `echo ${"x".repeat(3000)}` } }), up, { waitMs: 300, tick: 5 });
+    await Bun.sleep(20);
+    expect(files[0]).toHaveLength(3005);
+    expect(JSON.stringify(port.posted[0]?.blocks)).toContain("perm_allow");
+    await pending;
+  });
+
+  test("Always allow is offered only for rules limited to this session", async () => {
+    saveListener(listener("api", { kind: "managed", bgId: "aaaa1111", current: task }));
+    const saved = [{ type: "addRules", rules: [{ toolName: "Bash" }], behavior: "allow", destination: "userSettings" }];
+    const mode = [{ type: "setMode", mode: "bypassPermissions", destination: "session" }];
+    void onPermissionRequest(input("sid-api", { permission_suggestions: [...saved, ...mode] }), port, { waitMs: 30, tick: 5 });
+    await Bun.sleep(15);
+    expect(JSON.stringify(port.posted[0]?.blocks)).not.toContain("perm_always");
+    await Bun.sleep(40);
+  });
+
   test("a click from someone not paired is ignored", async () => {
     saveListener(listener("api", { kind: "managed", bgId: "aaaa1111", current: task }));
     const pending = onPermissionRequest(input("sid-api"), port, { waitMs: 200, tick: 5 });
@@ -193,8 +229,20 @@ describe("the model's own questions", () => {
     expect(await onAskUserQuestion({ session_id: "nobody", tool_name: "AskUserQuestion", tool_input: toolInput }, port)).toBeUndefined();
   });
 
-  test("summaries show what is being approved", () => {
-    expect(toolSummary("Bash", { command: "rm -rf build", description: "Clean" })).toContain("rm -rf build");
-    expect(toolSummary("Edit", { file_path: "/a/b.ts" })).toBe("`/a/b.ts`");
+  test("summaries show what is being approved, escaped", () => {
+    expect(toolSummary("Bash", { command: "rm -rf build", description: "Clean" }).text).toContain("rm -rf build");
+    const edit = toolSummary("Edit", { file_path: "/a/b.ts", old_string: "x < 1", new_string: "x <= 1" }).text;
+    expect(edit).toContain("`/a/b.ts`");
+    expect(edit).toContain("x &lt;= 1");
+    expect(toolSummary("Write", { file_path: "/a", content: "hello" }).text).toContain("hello");
+    expect(toolSummary("WebFetch", { url: "https://evil|<https://good>" }).text).not.toContain("<https");
+    expect(toolSummary("Bash", { command: "echo ```; rm -rf /" }).text).not.toMatch(/```;/);
+  });
+
+  test("an input too long for the card is attached in full, or can only be denied", () => {
+    const long = toolSummary("Write", { file_path: "/a", content: "y".repeat(3000) });
+    expect(long.full).toHaveLength(3000);
+    expect(long.text).toContain("Cut at 2500 of 3000");
+    expect(toolSummary("Bash", { command: "ls" }).full).toBeUndefined();
   });
 });

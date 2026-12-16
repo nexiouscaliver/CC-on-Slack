@@ -105,13 +105,21 @@ export class Slack {
 
   /** Upload a local file into a channel/thread (files.getUploadURLExternal flow). */
   async upload(channel: string, path: string, threadTs?: string, comment?: string): Promise<void> {
-    const size = statSync(path).size;
-    const name = basename(path);
+    await this.uploadBytes(channel, basename(path), readFileSync(path), threadTs, comment);
+  }
+
+  /** Upload text as a file, without writing it to disk. */
+  async uploadText(channel: string, name: string, text: string, threadTs?: string, comment?: string): Promise<void> {
+    await this.uploadBytes(channel, name, Buffer.from(text, "utf8"), threadTs, comment);
+  }
+
+  private async uploadBytes(channel: string, name: string, body: Buffer, threadTs?: string, comment?: string): Promise<void> {
+    const size = body.length;
     const { upload_url, file_id } = await this.call<{ upload_url: string; file_id: string }>(
       "files.getUploadURLExternal",
       { filename: name, length: size },
     );
-    const put = await fetch(upload_url, { method: "POST", body: readFileSync(path) });
+    const put = await fetch(upload_url, { method: "POST", body });
     if (!put.ok) throw new SlackError("upload", `http_${put.status}`);
     await this.call("files.completeUploadExternal", {
       files: [{ id: file_id, title: name }],

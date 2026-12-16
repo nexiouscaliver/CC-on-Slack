@@ -32,6 +32,9 @@ export interface ApprovalState {
   createdAt: number;
   status: "open" | "decided" | "expired";
   decision?: Decision;
+  /** What the card offered; a click the card did not offer is refused. */
+  canAllow?: boolean;
+  canAlways?: boolean;
   by?: string;
   at?: number;
 }
@@ -39,6 +42,8 @@ export interface ApprovalState {
 export interface ApprovalPort {
   postBlocks(channel: string, blocks: unknown[], text: string, threadTs?: string): Promise<string>;
   update(channel: string, ts: string, text: string, blocks?: unknown[]): Promise<void>;
+  /** Attach text as a file in the thread; without it, an input too long for the card can only be denied. */
+  uploadText?(channel: string, name: string, text: string, threadTs?: string, comment?: string): Promise<void>;
 }
 
 export interface PermissionInput {
@@ -55,34 +60,106 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-function fence(text: string): string {
-  return `\`\`\`${clip(text.replace(/```/g, "ˋˋˋ"), 2500)}\`\`\``;
+/** Slack reads &, < and > as markup everywhere, code blocks included. */
+export function escapeMrkdwn(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** What the card shows about a tool call: the exact command or target, which is what is being approved. */
-export function toolSummary(tool: string, input: Record<string, unknown> = {}): string {
+/** A value shown as inline code: escaped, with backticks that could close it replaced. */
+function code(text: string): string {
+  return `\`${escapeMrkdwn(clip(text.replace(/`/g, "ˋ"), 300))}\``;
+}
+
+/** How much of a tool's input fits on a card; past this the full text is attached as a file. */
+export const SHOW_LIMIT = 2500;
+
+export interface Summary {
+  /** The card text: escaped, with every value as code. */
+  text: string;
+  /** Set when the card could not show everything: the whole input, to attach as a file. */
+  full?: string;
+}
+
+/**
+ * What the card shows about a tool call: the exact command, the content or
+ * change being written, the URL. That is what is being approved, so nothing is
+ * left out silently: past SHOW_LIMIT the card says so and `full` carries it all.
+ */
+export function toolSummary(tool: string, input: Record<string, unknown> = {}): Summary {
   const s = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
+  let head = "";
+  let body = "";
   switch (tool) {
     case "Bash":
-      return `${s("description") ? `_${clip(s("description"), 200)}_\n` : ""}${fence(s("command"))}`;
-    case "Edit":
-    case "MultiEdit":
+      head = s("description") ? `_${escapeMrkdwn(clip(s("description"), 200))}_` : "";
+      body = s("command");
+      break;
     case "Write":
+      head = `Write ${code(s("file_path"))}`;
+      body = s("content");
+      break;
+    case "Edit":
+      head = `Edit ${code(s("file_path"))}${input.replace_all ? " (every match)" : ""}`;
+      body = `--- replace\n${s("old_string")}\n+++ with\n${s("new_string")}`;
+      break;
+    case "MultiEdit": {
+      const edits = Array.isArray(input.edits) ? (input.edits as Array<{ old_string?: string; new_string?: string }>) : [];
+      head = `${edits.length} edits to ${code(s("file_path"))}`;
+      body = edits.map((e) => `--- replace\n${e.old_string ?? ""}\n+++ with\n${e.new_string ?? ""}`).join("\n\n");
+      break;
+    }
     case "NotebookEdit":
+      head = `Notebook ${code(s("notebook_path"))}`;
+      body = s("new_source");
+      break;
     case "Read":
-      return `\`${s("file_path") || s("notebook_path")}\``;
+      head = `Read ${code(s("file_path"))}`;
+      break;
     case "WebFetch":
-      return `<${s("url")}>`;
+      head = `Fetch ${code(s("url"))}`;
+      body = s("prompt");
+      break;
     case "WebSearch":
-      return `"${clip(s("query"), 200)}"`;
+      head = `Search ${code(s("query"))}`;
+      break;
     default:
-      return fence(JSON.stringify(input, null, 1));
+      body = JSON.stringify(input, null, 1);
   }
+  const shown = body.length > SHOW_LIMIT ? body.slice(0, SHOW_LIMIT) : body;
+  const fenced = body ? `\`\`\`${escapeMrkdwn(shown.replace(/```/g, "ˋˋˋ"))}\`\`\`` : "";
+  const cut = body.length > SHOW_LIMIT ? `\n_Cut at ${SHOW_LIMIT} of ${body.length} characters: the whole text is attached below._` : "";
+  return { text: [head, fenced].filter(Boolean).join("\n") + cut, ...(cut ? { full: body } : {}) };
+}
+
+/** A permission rule Claude Code suggests, as shown on the card. */
+interface Suggestion {
+  type?: string;
+  rules?: Array<{ toolName?: string; ruleContent?: string }>;
+  behavior?: string;
+  destination?: string;
+}
+
+/**
+ * "Always allow" offers only rules that add an allow for this session: never a
+ * mode change, an extra folder, or a rule saved to settings files.
+ */
+export function sessionRules(suggestions: unknown[] | undefined): Suggestion[] {
+  return (suggestions ?? []).filter((x): x is Suggestion => {
+    const s = x as Suggestion;
+    return !!s && s.type === "addRules" && s.behavior === "allow" && s.destination === "session" && Array.isArray(s.rules) && s.rules.length > 0;
+  });
+}
+
+export function rulesText(rules: Suggestion[]): string {
+  return rules
+    .flatMap((r) => r.rules ?? [])
+    .map((r) => code(r.ruleContent ? `${r.toolName}(${r.ruleContent})` : (r.toolName ?? "")))
+    .join(", ");
 }
 
 type Block = Record<string, unknown>;
 
-export function approvalBlocks(a: ApprovalState, canAlways: boolean): Block[] {
+export function approvalBlocks(a: ApprovalState, opts: { canAllow: boolean; always?: string }): Block[] {
   const button = (action: string, text: string, style?: string) => ({
     type: "button",
     action_id: action,
@@ -90,18 +167,23 @@ export function approvalBlocks(a: ApprovalState, canAlways: boolean): Block[] {
     text: { type: "plain_text", text },
     ...(style ? { style } : {}),
   });
+  const note = !opts.canAllow
+    ? "This is too long to show in full here, so it can only be denied from Slack."
+    : opts.always
+      ? `"Always allow" adds ${opts.always} for the rest of this session.`
+      : "The session waits for your answer.";
   return [
-    { type: "section", text: { type: "mrkdwn", text: `🔐 *\`${a.handle}\` wants to use ${a.tool}*\n${a.summary}` } },
+    { type: "section", text: { type: "mrkdwn", text: `🔐 *${code(a.handle)} wants to use ${escapeMrkdwn(a.tool)}*\n${a.summary}` } },
     {
       type: "actions",
       block_id: "approval",
       elements: [
-        button("perm_allow", "Allow", "primary"),
-        ...(canAlways ? [button("perm_always", "Always allow")] : []),
+        ...(opts.canAllow ? [button("perm_allow", "Allow", "primary")] : []),
+        ...(opts.canAllow && opts.always ? [button("perm_always", "Always allow")] : []),
         button("perm_deny", "Deny", "danger"),
       ],
     },
-    { type: "context", elements: [{ type: "mrkdwn", text: "The session waits for your answer. \"Always allow\" adds the rule Claude Code suggests for this kind of call." }] },
+    { type: "context", elements: [{ type: "mrkdwn", text: note }] },
   ];
 }
 
@@ -109,7 +191,7 @@ const VERDICT: Record<Decision, string> = { allow: "✅ Allowed", always: "✅ A
 
 export function decidedBlocks(a: ApprovalState, text: string): Block[] {
   return [
-    { type: "section", text: { type: "mrkdwn", text: `🔐 \`${a.handle}\` · ${a.tool}\n${a.summary}` } },
+    { type: "section", text: { type: "mrkdwn", text: `🔐 ${code(a.handle)} · ${escapeMrkdwn(a.tool)}\n${a.summary}` } },
     { type: "context", elements: [{ type: "mrkdwn", text }] },
   ];
 }
@@ -177,7 +259,16 @@ export async function onPermissionRequest(
   const where = askTarget(l);
   if (!l || !where) return undefined;
 
-  const canAlways = Array.isArray(input.permission_suggestions) && input.permission_suggestions.length > 0;
+  const rules = sessionRules(input.permission_suggestions);
+  const summary = toolSummary(tool, input.tool_input);
+  // Allow only what the user can read in full: on the card, or in the attached file.
+  let canAllow = !summary.full;
+  if (summary.full && port.uploadText) {
+    canAllow = await port
+      .uploadText(where.channel, `${tool.toLowerCase()}-input.txt`, summary.full, where.threadTs, `Full input of the ${tool} call waiting for approval`)
+      .then(() => true)
+      .catch(() => false);
+  }
   const a: ApprovalState = {
     id: randomBytes(6).toString("hex"),
     sessionId: l.sessionId,
@@ -186,11 +277,14 @@ export async function onPermissionRequest(
     threadTs: where.threadTs,
     messageTs: "",
     tool,
-    summary: toolSummary(tool, input.tool_input),
+    summary: summary.text,
+    canAllow,
+    canAlways: canAllow && rules.length > 0,
     createdAt: Date.now(),
     status: "open",
   };
-  a.messageTs = await port.postBlocks(where.channel, approvalBlocks(a, canAlways), `🔐 ${l.handle} wants to use ${tool}`, where.threadTs);
+  const always = rules.length ? rulesText(rules) : undefined;
+  a.messageTs = await port.postBlocks(where.channel, approvalBlocks(a, { canAllow, always }), `🔐 ${l.handle} wants to use ${tool}`, where.threadTs);
   saveApproval(a);
   setNote(l.sessionId, `🔐 waiting for your approval (${tool})`, true);
 
@@ -210,8 +304,8 @@ export async function onPermissionRequest(
     // A session started from Slack has no terminal to fall back to.
     return managed ? out({ behavior: "deny", message: "The user did not answer the approval request in Slack in time." }) : undefined;
   }
-  if (decided.decision === "deny") return out({ behavior: "deny", message: "The user denied this from Slack." });
-  if (decided.decision === "always" && canAlways) return out({ behavior: "allow", updatedPermissions: input.permission_suggestions });
+  if (decided.decision === "deny" || !canAllow) return out({ behavior: "deny", message: "The user denied this from Slack." });
+  if (decided.decision === "always" && rules.length) return out({ behavior: "allow", updatedPermissions: rules });
   return out({ behavior: "allow" });
 }
 

@@ -56,6 +56,9 @@ export function createInteractionHandler(port: InteractPort, log: (line: string)
       const a = loadApproval(perm.value ?? "");
       if (!decision || !a) return respond("This request has expired.");
       if (a.status !== "open") return respond("This request is already answered.");
+      if ((decision === "allow" && a.canAllow === false) || (decision === "always" && !a.canAlways)) {
+        return respond("That choice was not offered for this request.");
+      }
       saveApproval({ ...a, status: "decided", decision, by: p.user.id, at: Date.now() });
       const verdict = verdictText(decision, p.user.id);
       await port.update(a.channel, a.messageTs, verdict, decidedBlocks(a, verdict)).catch((err) => log(`update approval: ${(err as Error).message}`));
