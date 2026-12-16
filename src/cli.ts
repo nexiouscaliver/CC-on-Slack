@@ -20,7 +20,7 @@ import {
   type Outcome,
 } from "./registry.ts";
 import { getToken, storeToken, tokenEnvNames, tokenSource, validateToken, type TokenKind } from "./secrets.ts";
-import { Slack } from "./slack.ts";
+import { Slack, SlackError } from "./slack.ts";
 import { slugify, resolveTitle } from "./titles.ts";
 import { runWatcher } from "./watch.ts";
 
@@ -149,7 +149,16 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
   react: async (args) => {
     const [channel, ts, emoji] = args;
     if (!channel || !ts || !emoji) die("usage: cc-on-slack react <channel> <ts> <emoji>", 2);
-    await botClient().react(channel, ts, emoji.replace(/:/g, ""));
+    try {
+      await botClient().react(channel, ts, emoji.replace(/:/g, ""));
+    } catch (err) {
+      // An answer event's ts is the click, not a message: there is nothing to react to.
+      if (err instanceof SlackError && err.code === "message_not_found") {
+        out({ ok: true, note: "no message at that ts (answers to questions cannot be reacted to)" });
+        return;
+      }
+      throw err;
+    }
     out({ ok: true });
   },
 

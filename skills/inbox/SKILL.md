@@ -69,6 +69,7 @@ CCS_ASK_END
 - `--wait <seconds>` blocks until answered and prints `{"status":"answered","answers":[{"question","selected":[labels]}]}`, so you can keep working in the same turn. Keep the wait under the Bash timeout (at most 600).
 - Without `--wait`, or if the wait runs out (`"status":"pending"`), run `cc-on-slack done waiting` and end the turn: the answers arrive later as a watcher line with `ask_id` and `answers`, in the same thread. Continue the task from there.
 - The user may also reply in the thread in words instead; treat that as the answer.
+- An answer line's `ts` is the click, not a message: when you finish, react on the original task message, not on the answer.
 
 ## Stop
 
