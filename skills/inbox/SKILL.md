@@ -2,7 +2,7 @@
 name: inbox
 description: Listen for Slack messages in this Claude Code session. `/cc-on-slack:inbox [name]` registers the session (its name defaults to the session title) so the CC on Slack bot wakes it only for messages addressed to it; each message is a task, answered in its Slack thread. Also `stop` and `status`. Use when the user wants to drive or talk to this session from Slack, start or stop listening, or see which sessions listen.
 argument-hint: "[name] | stop | status | managed"
-allowed-tools: Bash(cc-on-slack:*), Monitor, TaskStop
+allowed-tools: Bash(cc-on-slack done:*), Bash(cc-on-slack react:*), Bash(cc-on-slack status:*), Bash(cc-on-slack start:*), Bash(cc-on-slack ask:*), Bash(cc-on-slack watch:*), Bash(cc-on-slack wait-watcher:*), Bash(cc-on-slack upload:*), Bash(cc-on-slack stop:*), Bash(cc-on-slack reply:*), Bash(cc-on-slack progress:*), Bash(cc-on-slack forget:*), Bash(cc-on-slack thread:*), Monitor, TaskStop
 ---
 
 # CC on Slack: inbox

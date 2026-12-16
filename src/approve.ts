@@ -1,3 +1,4 @@
+import { unwrapExec } from "./secretsHook.ts";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { answersText, loadAsk, newAskId, questionBlocks, questionsFallback, saveAsk, validateSpec, type AskSpec, type AskState } from "./ask.ts";
@@ -90,10 +91,16 @@ export function toolSummary(tool: string, input: Record<string, unknown> = {}): 
   let head = "";
   let body = "";
   switch (tool) {
-    case "Bash":
+    case "Bash": {
       head = s("description") ? `_${escapeMrkdwn(clip(s("description"), 200))}_` : "";
       body = s("command");
+      const wrapped = unwrapExec(body);
+      if (wrapped) {
+        head = `${head ? `${head}\n` : ""}🔑 Uses the secret${(wrapped.names ?? "").includes(",") ? "s" : ""} ${code(wrapped.names ?? "?")}; the value is injected and masked.`;
+        body = wrapped.inner;
+      }
       break;
+    }
     case "Write":
       head = `Write ${code(s("file_path"))}`;
       body = s("content");

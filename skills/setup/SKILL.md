@@ -1,7 +1,7 @@
 ---
 name: setup
 description: One-time setup for CC on Slack. Guides the user through creating their own Slack app from the bundled manifest, storing the bot token and the app-level token, pairing their Slack account, and checking it all with `cc-on-slack doctor`. Use when the user installs CC on Slack, when `cc-on-slack start` reports a missing token, or when doctor reports a problem.
-allowed-tools: Bash(cc-on-slack:*), Bash(command -v cc-on-slack)
+allowed-tools: Bash(cc-on-slack doctor:*), Bash(cc-on-slack manifest:*), Bash(cc-on-slack status:*), Bash(command -v cc-on-slack)
 ---
 
 # CC on Slack: setup

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { appendFileSync, readFileSync } from "node:fs";
 import { loadAsk, newAskId, questionBlocks, questionsFallback, saveAsk, validateSpec, type AskState } from "./ask.ts";
-import { rewriteForSecrets, sessionContext } from "./secretsHook.ts";
+import { redeemGrant, rewriteForSecrets, sessionContext } from "./secretsHook.ts";
 import { deleteSecret, loadSecrets, Masker, secretNames, setSecret, validName } from "./vault.ts";
 import { onAskUserQuestion, onPermissionRequest, type PermissionInput } from "./approve.ts";
 import { finishProgress, onNotification, onPostToolUse, onSessionEnd, onStop, type HookInput, type HookPort } from "./hooks.ts";
@@ -349,10 +349,22 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
    */
   exec: async (args) => {
     const sep = args.indexOf("--");
-    const at = args.indexOf("--secrets");
-    const names = at >= 0 && at < (sep < 0 ? args.length : sep) ? (args[at + 1] ?? "").split(",").filter(Boolean) : [];
+    const head = sep >= 0 ? args.slice(0, sep) : args;
     const cmd = sep >= 0 ? args.slice(sep + 1) : [];
-    if (!cmd.length) die("usage: cc-on-slack exec --secrets NAME[,NAME] -- <command...>", 2);
+    if (!cmd.length) die("usage: cc-on-slack exec (--grant ID | --secrets A,B) -- <command...>", 2);
+    const flag = (name: string) => (head.indexOf(name) >= 0 ? head[head.indexOf(name) + 1] : undefined);
+    let names: string[];
+    const grant = flag("--grant");
+    if (grant) {
+      // Made by the Bash hook for exactly this command: `bash -c <command>`.
+      const r = redeemGrant(grant, cmd[0] === "bash" && cmd[1] === "-c" ? (cmd[2] ?? "") : "\0");
+      if ("error" in r) die(`exec refused: ${r.error}`, 2);
+      names = r.names;
+    } else {
+      // Naming secrets directly is for a person at a terminal, not for a session's commands.
+      if (!process.stdin.isTTY) die("exec refused: --secrets needs a terminal; sessions use $NAME and the hook", 2);
+      names = (flag("--secrets") ?? "").split(",").filter(Boolean);
+    }
     const { values, missing } = loadSecrets(names);
     if (missing.length) die(`no secret called ${missing.join(", ")} (cc-on-slack secret list)`, 2);
     const proc = Bun.spawn(cmd, { env: { ...process.env, ...values }, stdin: "inherit", stdout: "pipe", stderr: "pipe" });
@@ -377,7 +389,15 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
       return out(`stored ${name} in the ${setSecret(name, value)}`);
     }
     if (sub === "rm") return out(deleteSecret(name) ? `removed ${name}` : `no secret called ${name}`);
-    die("usage: cc-on-slack secret [list | set NAME | rm NAME]", 2);
+    if (sub === "trust" || sub === "untrust") {
+      if (sub === "trust" && !secretNames().includes(name)) die(`no secret called ${name}`, 2);
+      updateConfig((c) => ({
+        ...c,
+        trustedSecrets: sub === "trust" ? [...new Set([...c.trustedSecrets, name])] : c.trustedSecrets.filter((n) => n !== name),
+      }));
+      return out(sub === "trust" ? `${name}: commands that use it run without asking` : `${name}: commands that use it ask first`);
+    }
+    die("usage: cc-on-slack secret [list | set NAME | rm NAME | trust NAME | untrust NAME]", 2);
   },
 
   /** Plain environment variables for sessions started from Slack and for $ commands. */
@@ -619,7 +639,8 @@ Machine commands:
                                folders sessions started from Slack may use
   env [list | set NAME=value | unset NAME]
   secret [list | set NAME | rm NAME]   value on stdin; kept in the OS secret store
-  exec --secrets A,B -- <cmd>  run with secrets injected and masked in the output
+  secret trust|untrust NAME   let commands that use NAME run without asking (default: ask)
+  exec --secrets A,B -- <cmd>  (in a terminal) run with secrets injected and masked
   config [allow-unsafe-modes on|off | slash-allow <cmd> | default-model <m> | default-mode <m>]
   daemon [stop|restart|status] run (foreground) or manage the daemon`),
 };

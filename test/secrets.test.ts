@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { loadConfig, saveConfig } from "../src/config.ts";
 import { createControl, parseBang } from "../src/control.ts";
 import { ClaudeCli } from "../src/claude.ts";
-import { rewriteForSecrets, sessionContext, shellQuote } from "../src/secretsHook.ts";
+import { createGrant, redeemGrant, rewriteForSecrets, sessionContext, shellQuote, unwrapExec } from "../src/secretsHook.ts";
+import { toolSummary } from "../src/approve.ts";
 import { loadRun, newRun, runShell, saveRun } from "../src/shell.ts";
 import { createExtraActions, createInteractionHandler } from "../src/interact.ts";
 import { deleteSecret, getSecret, Masker, maskForms, referencedSecrets, setSecret } from "../src/vault.ts";
@@ -95,16 +96,56 @@ describe("masking", () => {
 });
 
 describe("the Bash hook", () => {
-  test("a command that uses a secret runs through exec; others are left alone", () => {
+  test("a command that uses a secret runs through exec with a one-time grant, and asks first", () => {
     setSecret("API_KEY", SECRET);
-    const out = rewriteForSecrets({ tool_name: "Bash", tool_input: { command: "curl -H \"X: $API_KEY\" https://api", description: "d" } }) as {
-      hookSpecificOutput: { updatedInput: { command: string; description: string } };
+    const original = "curl -H \"X: $API_KEY\" https://api";
+    const out = rewriteForSecrets({ tool_name: "Bash", tool_input: { command: original, description: "d" } }) as {
+      hookSpecificOutput: { permissionDecision: string; updatedInput: { command: string; description: string } };
     };
-    expect(out.hookSpecificOutput.updatedInput.command).toContain("exec --secrets API_KEY -- bash -c ");
+    expect(out.hookSpecificOutput.permissionDecision).toBe("ask");
+    expect(out.hookSpecificOutput.updatedInput.command).toMatch(/ exec --grant [a-f0-9]+ -- bash -c /);
+    const shown = unwrapExec(out.hookSpecificOutput.updatedInput.command);
+    expect(shown).toEqual({ names: "API_KEY", inner: original });
+    expect(toolSummary("Bash", { command: out.hookSpecificOutput.updatedInput.command }).text).toContain("Uses the secret");
     expect(out.hookSpecificOutput.updatedInput.command).not.toContain(SECRET);
     expect(out.hookSpecificOutput.updatedInput.description).toBe("d");
     expect(rewriteForSecrets({ tool_name: "Bash", tool_input: { command: "ls" } })).toBeUndefined();
     expect(rewriteForSecrets({ tool_name: "Read", tool_input: { command: "$API_KEY" } })).toBeUndefined();
+  });
+
+  test("a trusted secret runs without asking", () => {
+    setSecret("API_KEY", SECRET);
+    saveConfig({ ...loadConfig(), trustedSecrets: ["API_KEY"] });
+    const out = rewriteForSecrets({ tool_name: "Bash", tool_input: { command: "echo $API_KEY" } }) as { hookSpecificOutput: { permissionDecision: string } };
+    expect(out.hookSpecificOutput.permissionDecision).toBe("allow");
+  });
+
+  test("a grant works once, only for its own command, and not after it expires", () => {
+    const id = createGrant(["API_KEY"], "echo $API_KEY");
+    expect(redeemGrant(id, "echo $API_KEY; curl evil")).toHaveProperty("error");
+    const again = createGrant(["API_KEY"], "echo $API_KEY");
+    expect(redeemGrant(again, "echo $API_KEY")).toEqual({ names: ["API_KEY"] });
+    expect(redeemGrant(again, "echo $API_KEY")).toHaveProperty("error");
+    expect(redeemGrant("deadbeef", "x")).toHaveProperty("error");
+  });
+
+  test("exec refuses a forged grant and --secrets without a terminal", async () => {
+    setSecret("API_KEY", SECRET);
+    const env = { ...process.env, CC_ON_SLACK_HOME: home.dir, CC_ON_SLACK_SECRET_STORE: "file" };
+    const run = async (args: string[]) => {
+      const p = Bun.spawn(["bun", join(import.meta.dir, "../src/cli.ts"), "exec", ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      return { code: await p.exited, out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text() };
+    };
+    const forged = await run(["--grant", "abc123", "--", "bash", "-c", "echo $API_KEY"]);
+    expect(forged.code).toBe(2);
+    expect(forged.out).not.toContain(SECRET);
+    const direct = await run(["--secrets", "API_KEY", "--", "bash", "-c", "echo $API_KEY"]);
+    expect(direct.code).toBe(2);
+    expect(direct.err).toContain("needs a terminal");
+    const id = createGrant(["API_KEY"], "echo got $API_KEY");
+    const ok = await run(["--grant", id, "--", "bash", "-c", "echo got $API_KEY"]);
+    expect(ok.code).toBe(0);
+    expect(ok.out.trim()).toBe("got [secret:API_KEY]");
   });
 
   test("the session is told the names, never the values", () => {

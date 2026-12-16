@@ -2,7 +2,6 @@
 name: access
 description: Manage who may send tasks to your Claude Code sessions through the CC on Slack bot. `pair <code>` confirms a pairing code the bot sent; `allow` / `revoke <slack_user_id>`; `pairing on|off`; no argument shows the policy. Use when the user pairs their Slack account, adds or removes someone, or asks who has access.
 argument-hint: "[pair <code> | allow <user_id> | revoke <user_id> | pairing on|off]"
-allowed-tools: Bash(cc-on-slack:*)
 ---
 
 # CC on Slack: access
