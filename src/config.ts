@@ -26,9 +26,35 @@ export interface Config {
   botUserId?: string;
   /** Each paired user's DM channel with the bot, so `/cc send` can post there. */
   dmChannels?: Record<string, string>;
+  /** Folders a session started from Slack may run in (and below). Default: the home folder. */
+  roots: string[];
+  /** Short names for folders: `dir=api` means dirs.api. */
+  dirs: Record<string, string>;
+  /** Folder for `!new` without `dir=`. Default: the first root. */
+  defaultDir?: string;
+  defaultModel?: string;
+  defaultMode?: string;
+  /** Plain environment variables for sessions started from Slack and for `$` commands. */
+  env: Record<string, string>;
+  /** Names of secrets; the values live in the OS secret store, never in this file. */
+  secrets: string[];
+  /** Load the plugin from here in sessions started from Slack, when it is not installed. */
+  pluginDir?: string;
 }
 
-export const DEFAULT_CONFIG: Config = { policy: "pairing", allowlist: [], pending: [] };
+export const DEFAULT_CONFIG: Config = {
+  policy: "pairing",
+  allowlist: [],
+  pending: [],
+  roots: [],
+  dirs: {},
+  env: {},
+  secrets: [],
+};
+
+const isRecord = (v: unknown): v is Record<string, string> =>
+  !!v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string");
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
 export function loadConfig(): Config {
   const raw = readJson<Partial<Config>>(paths.config) ?? {};
@@ -39,6 +65,14 @@ export function loadConfig(): Config {
     team: raw.team,
     botUserId: raw.botUserId,
     dmChannels: raw.dmChannels && typeof raw.dmChannels === "object" ? raw.dmChannels : {},
+    roots: isStrings(raw.roots) ? raw.roots : [],
+    dirs: isRecord(raw.dirs) ? raw.dirs : {},
+    defaultDir: typeof raw.defaultDir === "string" ? raw.defaultDir : undefined,
+    defaultModel: typeof raw.defaultModel === "string" ? raw.defaultModel : undefined,
+    defaultMode: typeof raw.defaultMode === "string" ? raw.defaultMode : undefined,
+    env: isRecord(raw.env) ? raw.env : {},
+    secrets: isStrings(raw.secrets) ? raw.secrets : [],
+    pluginDir: typeof raw.pluginDir === "string" ? raw.pluginDir : undefined,
   };
 }
 

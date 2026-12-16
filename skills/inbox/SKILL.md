@@ -1,13 +1,21 @@
 ---
 name: inbox
 description: Listen for Slack messages in this Claude Code session. `/cc-on-slack:inbox [name]` registers the session (its name defaults to the session title) so the CC on Slack bot wakes it only for messages addressed to it; each message is a task, answered in its Slack thread. Also `stop` and `status`. Use when the user wants to drive or talk to this session from Slack, start or stop listening, or see which sessions listen.
-argument-hint: "[name] | stop | status"
+argument-hint: "[name] | stop | status | managed"
 allowed-tools: Bash(cc-on-slack:*), Monitor, TaskStop
 ---
 
 # CC on Slack: inbox
 
 `cc-on-slack` is on the PATH of Bash commands while this plugin is enabled.
+
+## Started from Slack (`managed`)
+
+The bot started this session with `/cc-on-slack:inbox managed` (or `managed stopped` after the user stopped a turn from Slack). It is already registered and its watcher already runs, so:
+
+- Do **not** run `cc-on-slack start`, and do not start a `Monitor`.
+- Reply with one short line (`Ready.`, or `Stopped; waiting for the next task.`) and end the turn. Do not continue an earlier task after `stopped`.
+- Tasks arrive as watcher lines, handled exactly as below. There is no terminal: your Slack reply is the only answer the user sees.
 
 ## Start (no argument, or a name)
 

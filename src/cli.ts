@@ -4,7 +4,10 @@ import { loadAsk, newAskId, questionBlocks, questionsFallback, saveAsk, validate
 import { finishProgress, onNotification, onPostToolUse, onSessionEnd, onStop, type HookInput, type HookPort } from "./hooks.ts";
 import { fileURLToPath } from "node:url";
 import { confirmPairing } from "./access.ts";
-import { loadConfig, saveConfig } from "./config.ts";
+import { loadConfig, saveConfig, updateConfig } from "./config.ts";
+import { expandHome, roots } from "./control.ts";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { daemonPid, ensureDaemon, runDaemon, stopDaemon } from "./daemon.ts";
 import { pidAlive } from "./fsutil.ts";
 import { paths } from "./paths.ts";
@@ -79,6 +82,12 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
   start: (args) => {
     const me = whoami(args);
     const prev = loadListener(me.sessionId);
+    if (prev?.kind === "managed") {
+      // Started from Slack: already registered by the daemon; resetting would drop its first task.
+      saveListener({ ...prev, lastSeen: Date.now() });
+      out({ handle: prev.handle, title: prev.title, cwd: prev.cwd, managed: true, daemon: ensureDaemon() });
+      return;
+    }
     const spoolOffset = (() => {
       try {
         return readFileSync(paths.spool).length;
@@ -309,6 +318,47 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     out(`forgot ${gone.length}`);
   },
 
+  /** Folders sessions started from Slack may use: roots, short names and the default. */
+  dirs: (args) => {
+    const [sub = "list", a, b] = args;
+    const abs = (p: string) => resolve(expandHome(p));
+    if (sub === "list") {
+      const cfg = loadConfig();
+      return out({ roots: roots(cfg), default: cfg.defaultDir ?? roots(cfg)[0], names: cfg.dirs });
+    }
+    if (sub === "root" && a) {
+      const path = abs(a);
+      if (!existsSync(path)) die(`no folder ${path}`, 2);
+      updateConfig((c) => ({ ...c, roots: [...new Set([...c.roots, path])] }));
+      return out(`allowed ${path}`);
+    }
+    if (sub === "unroot" && a) {
+      const path = abs(a);
+      updateConfig((c) => ({ ...c, roots: c.roots.filter((r) => r !== path) }));
+      return out(`no longer allowed: ${path}`);
+    }
+    if (sub === "add" && a && b) {
+      const path = abs(b);
+      if (!existsSync(path)) die(`no folder ${path}`, 2);
+      updateConfig((c) => ({ ...c, dirs: { ...c.dirs, [a]: path } }));
+      return out(`dir=${a} → ${path}`);
+    }
+    if (sub === "rm" && a) {
+      updateConfig((c) => {
+        const { [a]: _gone, ...dirs } = c.dirs;
+        return { ...c, dirs };
+      });
+      return out(`removed ${a}`);
+    }
+    if (sub === "default" && a) {
+      const path = abs(a);
+      if (!existsSync(path)) die(`no folder ${path}`, 2);
+      updateConfig((c) => ({ ...c, defaultDir: path }));
+      return out(`default folder ${path}`);
+    }
+    die("usage: cc-on-slack dirs [list | root <path> | unroot <path> | add <name> <path> | rm <name> | default <path>]", 2);
+  },
+
   status: () => {
     const sid = process.env.CLAUDE_CODE_SESSION_ID;
     const pid = daemonPid();
@@ -452,6 +502,8 @@ Machine commands:
   pair <code>                  confirm a pairing code a Slack user received
   access [allow|revoke <user_id> | pairing on|off]
   forget <handle>              remove a stale listener
+  dirs [list|root|unroot|add|rm|default]
+                               folders sessions started from Slack may use
   daemon [stop|restart|status] run (foreground) or manage the daemon`),
 };
 

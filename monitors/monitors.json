@@ -3,6 +3,6 @@
     "name": "inbox",
     "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cc-on-slack\" watch",
     "description": "CC on Slack: messages sent to this session",
-    "when": "on-skill-invoke:inbox"
+    "when": "always"
   }
 ]

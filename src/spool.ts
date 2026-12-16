@@ -53,3 +53,12 @@ export function readFrom(offset: number): { events: SpoolEvent[]; offset: number
   start += lastNl + 1;
   return { events, offset: start };
 }
+
+/** The spool's current end: a new listener starts reading here. */
+export function spoolEnd(): number {
+  try {
+    return statSync(paths.spool).size;
+  } catch {
+    return 0;
+  }
+}

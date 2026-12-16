@@ -21,6 +21,18 @@ export interface Listener {
   current?: CurrentTask;
   /** The last finished task, set by `cc-on-slack done`. */
   last?: LastTask;
+  /**
+   * "attached": a terminal session that ran the inbox skill.
+   * "managed": a background session the daemon started (`!new`), which it can
+   * stop and resume to run slash commands or change model or mode.
+   */
+  kind?: "attached" | "managed";
+  /** Managed only: the short id `claude attach`, `stop` and `rm` take. */
+  bgId?: string;
+  model?: string;
+  mode?: string;
+  /** Managed only: a control command (stop+resume) is running; new tasks wait. */
+  busyWith?: string;
 }
 
 export interface CurrentTask {
@@ -78,6 +90,12 @@ export function updateListener(sessionId: string, change: (l: Listener) => Liste
   return next;
 }
 
+/** Move a listener to a new session id (a model or mode change starts a copy of the session). */
+export function moveListener(from: string, to: Listener): void {
+  saveListener(to);
+  if (to.sessionId !== from) removeListener(from);
+}
+
 export function removeListener(sessionId: string): boolean {
   try {
     unlinkSync(file(sessionId));
@@ -99,9 +117,12 @@ export function allListeners(): Listener[] {
     .filter((l): l is Listener => !!l && typeof l.handle === "string");
 }
 
-/** Live: its watcher process runs, or it was seen in the last five minutes. */
+/**
+ * Live: its watcher process runs, or it was seen in the last five minutes. A
+ * session started from Slack always counts: the daemon wakes it when needed.
+ */
 export function isLive(l: Listener, now = Date.now()): boolean {
-  return pidAlive(l.watcherPid) || now - l.lastSeen < LIVE_MS;
+  return l.kind === "managed" || pidAlive(l.watcherPid) || now - l.lastSeen < LIVE_MS;
 }
 
 export function touchThread(l: Listener, threadTs: string, now = Date.now()): Listener {

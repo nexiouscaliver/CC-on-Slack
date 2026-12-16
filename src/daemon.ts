@@ -14,6 +14,9 @@ import { getToken } from "./secrets.ts";
 import { Slack, isFatal, messageLink } from "./slack.ts";
 import { SocketModeClient } from "./socket.ts";
 import { appendEvent } from "./spool.ts";
+import { ClaudeCli } from "./claude.ts";
+import { createControl, isSlashCommand, parseBang, type Control } from "./control.ts";
+import { pluginDirFor } from "./plugin.ts";
 
 const IDLE_EXIT_MS = 15 * 60_000;
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -90,7 +93,11 @@ export async function runDaemon(): Promise<void> {
     if (isFatal(err)) process.exit(1);
   }
 
-  const onEvent = createMessageHandler(bot, log);
+  const claude = new ClaudeCli();
+  const pluginDir = await pluginDirFor(claude);
+  log(pluginDir ? `sessions from Slack load the plugin from ${pluginDir}` : "sessions from Slack use the installed plugin");
+  const control = createControl({ port: bot, claude, log, pluginDir: () => loadConfig().pluginDir ?? pluginDir });
+  const onEvent = createMessageHandler(bot, log, control);
   const onSlashCommand = (payload: Record<string, unknown>) => {
     const p = payload as unknown as SlashPayload;
     log(`slash ${p.command} ${(p.text ?? "").split(/\s+/)[0] ?? ""} from ${p.user_id}`);
@@ -132,7 +139,7 @@ export async function runDaemon(): Promise<void> {
 
 /** What the message handler needs from Slack; a fake in tests. */
 export interface BotPort {
-  postMarkdown(channel: string, markdown: string, threadTs?: string): Promise<unknown>;
+  postMarkdown(channel: string, markdown: string, threadTs?: string): Promise<string[]>;
   react(channel: string, ts: string, name: string): Promise<void>;
 }
 
@@ -141,7 +148,7 @@ export interface BotPort {
  * then routing to exactly one session's spool. Reads config and listeners
  * fresh each time, so CLI changes apply without a restart.
  */
-export function createMessageHandler(bot: BotPort, log: (line: string) => void) {
+export function createMessageHandler(bot: BotPort, log: (line: string) => void, control?: Control) {
   const seen = new Set<string>(); // Slack may redeliver an event; handle each ts once
 
   return async (raw: Record<string, unknown>): Promise<void> => {
@@ -199,8 +206,26 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void) 
       return;
     }
 
+    const owner = ev.thread_ts ? live.find((l) => l.threads[ev.thread_ts as string] !== undefined) : undefined;
+    const bang = parseBang(text);
+    if (bang) {
+      if (["sessions", "ls", "list"].includes(bang.cmd)) {
+        await bot.postMarkdown(ev.channel, sessionsText(listeners, MARKDOWN), ev.thread_ts ?? ev.ts);
+        return;
+      }
+      if (control) {
+        await control.handle(bang, { user: ev.user, channel: ev.channel, ts: ev.ts, threadTs: ev.thread_ts, owner });
+        return;
+      }
+    }
+
     const r = route(text, ev.thread_ts, live);
     const replyTs = ev.thread_ts ?? ev.ts;
+    if (r.kind === "deliver" && control && isSlashCommand(r.body)) {
+      const w = { user: ev.user, channel: ev.channel, ts: ev.ts, threadTs: replyTs };
+      void control.runSlash(w, r.to, r.body.trim()).catch((err) => log(`slash: ${(err as Error).message}`));
+      return;
+    }
     if (r.kind === "deliver") {
       cfg = loadConfig();
       appendEvent({
@@ -215,11 +240,12 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void) 
       });
       await bot.react(ev.channel, ev.ts, "eyes").catch((err) => log(`react: ${(err as Error).message}`));
       log(`${ev.ts} -> ${r.to.handle}`);
+      if (control) await control.ensureAwake(r.to).catch((err) => log(`wake ${r.to.handle}: ${(err as Error).message}`));
       return;
     }
     const note =
       r.kind === "nobody"
-        ? "📭 No session is listening. Run `/cc-on-slack:inbox` in a Claude Code session, then send it again."
+        ? "📭 No session is listening. Start one here with `!new <task>` (options: `dir=` `model=`), or run `/cc-on-slack:inbox` in a Claude Code session."
         : `⚠️ **Which session?** Start the message with one of:\n${listOf(r.candidates)}`;
     await bot.postMarkdown(ev.channel, note, replyTs);
     log(`${ev.ts} not delivered: ${r.kind}`);
