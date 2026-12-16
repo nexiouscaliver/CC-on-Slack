@@ -1,7 +1,7 @@
 {
   "name": "cc-on-slack",
   "displayName": "CC on Slack",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Drive your Claude Code sessions from a Slack DM. Each message wakes only the session it is addressed to; the answer comes back in the thread.",
   "author": {
     "name": "nexiouscaliver",
