@@ -17,6 +17,7 @@ import { appendEvent } from "./spool.ts";
 import { ClaudeCli } from "./claude.ts";
 import { createControl, isSlashCommand, parseBang, type Bang, type Control } from "./control.ts";
 import { pluginDirFor } from "./plugin.ts";
+import { shellHooks } from "./shell.ts";
 import { createSurfaces, stripMention, type Surfaces } from "./surfaces.ts";
 import type { ExtraActions } from "./interact.ts";
 
@@ -99,6 +100,10 @@ export async function runDaemon(): Promise<void> {
   const pluginDir = await pluginDirFor(claude);
   log(pluginDir ? `sessions from Slack load the plugin from ${pluginDir}` : "sessions from Slack use the installed plugin");
   const control = createControl({ port: bot, claude, log, pluginDir: () => loadConfig().pluginDir ?? pluginDir });
+  shellHooks.wake = async (sessionId) => {
+    const l = allListeners().find((x) => x.sessionId === sessionId && isLive(x));
+    if (l) await control.ensureAwake(l);
+  };
   const onMessage = createMessageHandler(bot, log, control);
   const surfaces = createSurfaces(bot, control, log);
   const onEvent = async (ev: Record<string, unknown>): Promise<void> => {

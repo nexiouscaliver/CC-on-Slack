@@ -6,7 +6,8 @@ import { createControl, parseBang } from "../src/control.ts";
 import { ClaudeCli } from "../src/claude.ts";
 import { createGrant, redeemGrant, rewriteForSecrets, sessionContext, shellQuote, unwrapExec } from "../src/secretsHook.ts";
 import { toolSummary } from "../src/approve.ts";
-import { loadRun, newRun, runShell, saveRun } from "../src/shell.ts";
+import { loadRun, newRun, runShell, saveRun, shellHooks } from "../src/shell.ts";
+import { readFrom } from "../src/spool.ts";
 import { createExtraActions, createInteractionHandler } from "../src/interact.ts";
 import { deleteSecret, getSecret, Masker, maskForms, referencedSecrets, setSecret } from "../src/vault.ts";
 import { tempHome } from "./helpers.ts";
@@ -179,6 +180,28 @@ describe("$ commands from Slack", () => {
     expect(text).toContain("oops");
     expect(text).not.toContain(SECRET);
     expect(loadRun(r.id)?.status).toBe("done");
+  });
+
+  test("a command tied to a session sends it the result, and wakes it", async () => {
+    const port = new Port();
+    const woken: string[] = [];
+    shellHooks.wake = async (sid) => void woken.push(sid);
+    const r = { ...newRun("echo pushed; exit 1", home.dir, "D1", "1.0", "U1"), sessionId: "sid-api", handle: "api" };
+    await runShell(r, port, () => {});
+    shellHooks.wake = undefined;
+    const ev = readFrom(0).events[0];
+    expect(ev).toMatchObject({ to: "sid-api", handle: "api", channel: "D1", threadTs: "1.0", ts: "m.1" });
+    expect(ev?.text).toContain("[shell result]");
+    expect(ev?.text).toContain("$ echo pushed; exit 1");
+    expect(ev?.text).toContain("exit 1");
+    expect(ev?.text).toContain("pushed");
+    expect(woken).toEqual(["sid-api"]);
+  });
+
+  test("a command with no session tells no one", async () => {
+    const port = new Port();
+    await runShell(newRun("echo hi", home.dir, "D1", "1.0", "U1"), port, () => {});
+    expect(readFrom(0).events).toHaveLength(0);
   });
 
   test("a command that runs too long is stopped", async () => {

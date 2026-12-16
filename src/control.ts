@@ -510,6 +510,10 @@ export function createControl(deps: ControlDeps) {
         if (!port.postBlocks || !port.update) return reply(w, "Shell commands need the full Slack client.");
         const shellPort = port as Required<ControlPort>;
         const r = newRun(command.trim(), cwd, w.channel, w.threadTs ?? w.ts, w.user);
+        if (w.owner) {
+          r.sessionId = w.owner.sessionId;
+          r.handle = w.owner.handle;
+        }
         if (!cfg.shellConfirm) {
           saveRun(r);
           void runShell(r, shellPort, log).catch((err) => log(`shell: ${(err as Error).message}`));

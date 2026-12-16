@@ -4,6 +4,7 @@ import { escapeMrkdwn } from "./approve.ts";
 import { loadConfig } from "./config.ts";
 import { readJson, writeJson } from "./fsutil.ts";
 import { paths } from "./paths.ts";
+import { appendEvent } from "./spool.ts";
 import { loadSecrets, Masker, referencedSecrets } from "./vault.ts";
 
 /**
@@ -23,6 +24,9 @@ export interface ShellRun {
   user: string;
   messageTs?: string;
   status: "asked" | "running" | "done" | "cancelled";
+  /** The session whose thread or name the command was sent with: it is told the result. */
+  sessionId?: string;
+  handle?: string;
   createdAt: number;
 }
 
@@ -32,6 +36,9 @@ export interface ShellPort {
   update(channel: string, ts: string, text: string, blocks?: unknown[]): Promise<void>;
   uploadText?(channel: string, name: string, text: string, threadTs?: string, comment?: string): Promise<void>;
 }
+
+/** Set by the daemon: wake a session started from Slack so its watcher reads the result. */
+export const shellHooks: { wake?: (sessionId: string) => Promise<void> } = {};
 
 export const TIMEOUT_MS = 10 * 60_000;
 const SHOW = 3000;
@@ -163,7 +170,26 @@ export async function runShell(r: ShellRun, port: ShellPort, log: (line: string)
   const trimmed = output.trimEnd();
   const tail = trimmed.length > SHOW ? `…\n${trimmed.slice(-SHOW)}` : trimmed;
   const body = trimmed ? `\n\`\`\`\n${tail.replace(/```/g, "ˋˋˋ")}\n\`\`\`` : "\n_(no output)_";
-  await port.postMarkdown(r.channel, `${head} · \`${r.command.length > 60 ? `${r.command.slice(0, 59)}…` : r.command}\`${body}`, r.threadTs);
+  const [outTs] = await port.postMarkdown(r.channel, `${head} · \`${r.command.length > 60 ? `${r.command.slice(0, 59)}…` : r.command}\`${body}`, r.threadTs);
+  if (r.sessionId && r.handle) {
+    const result = timedOut ? `stopped after ${timeoutMs / 60_000} minutes` : `exit ${code} in ${secs} s`;
+    const forSession = trimmed.length > 2000 ? `…\n${trimmed.slice(-2000)}` : trimmed;
+    appendEvent({
+      to: r.sessionId,
+      handle: r.handle,
+      channel: r.channel,
+      ts: outTs ?? r.threadTs,
+      threadTs: r.threadTs,
+      text: [
+        `[shell result] The user ran a shell command from Slack in this thread, in ${r.cwd}:`,
+        `$ ${r.command}`,
+        `Result: ${result}. Output (secrets masked):`,
+        forSession ? "```\n" + forSession + "\n```" : "(no output)",
+        "Take it into account for your work in this thread and follow up if it calls for it (for example, check what a push or deploy started); otherwise acknowledge briefly.",
+      ].join("\n"),
+    });
+    await shellHooks.wake?.(r.sessionId).catch((err) => log(`wake after shell: ${(err as Error).message}`));
+  }
   if (trimmed.length > SHOW && port.uploadText) {
     await port.uploadText(r.channel, "output.txt", trimmed, r.threadTs, "Full output").catch((err) => log(`upload output: ${(err as Error).message}`));
   }

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-17
+
+### Added
+
+- A `$` command sent in a session's thread, or after its name (`api: $ git push`), is tied to that session: when it finishes, the session gets the command, exit code and masked output, and follows up (for example, checks the CI a push started). A session started from Slack is woken for it.
+
 ## [0.4.2] - 2026-12-17
 
 ### Fixed

@@ -30,7 +30,7 @@ import { Slack, SlackError } from "./slack.ts";
 import { slugify, resolveTitle } from "./titles.ts";
 import { runWatcher } from "./watch.ts";
 
-const VERSION = "0.4.2";
+const VERSION = "0.4.3";
 const MANIFEST = fileURLToPath(new URL("../slack-app-manifest.yaml", import.meta.url));
 
 function die(msg: string, code = 1): never {

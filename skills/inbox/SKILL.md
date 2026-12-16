@@ -57,6 +57,10 @@ The plugin's hooks keep the thread up to date on their own: after your first too
 
 **Inbox commands**, answered without other work: `stop` runs the Stop steps below; `status` replies with the output of `cc-on-slack status`, kept short.
 
+### A `[shell result]` line
+
+The user ran a shell command (`$ …`) from Slack in one of your threads, and it already finished: the line has the command, its exit code and output. Do **not** run it again. Fold it into your work: if it started something (a push, a deploy, a release), check on that and report; if it failed, say what it means for the task. Otherwise reply in one line, then `cc-on-slack done`.
+
 ## Asking the user (clickable questions)
 
 Post 1 to 5 questions, each with 2 to 10 options, as radio buttons (pick one) or checkboxes (`"multiSelect": true`). Options marked `recommended` are pre-selected and starred. The user clicks **Submit answers**; the message then shows their choices.
