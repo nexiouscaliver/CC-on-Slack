@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { appendFileSync, readFileSync } from "node:fs";
 import { loadAsk, newAskId, questionBlocks, questionsFallback, saveAsk, validateSpec, type AskState } from "./ask.ts";
+import { onAskUserQuestion, onPermissionRequest, type PermissionInput } from "./approve.ts";
 import { finishProgress, onNotification, onPostToolUse, onSessionEnd, onStop, type HookInput, type HookPort } from "./hooks.ts";
 import { fileURLToPath } from "node:url";
 import { confirmPairing } from "./access.ts";
@@ -289,6 +290,18 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
         case "session-end":
           await onSessionEnd(input, port);
           break;
+        case "permission-request": {
+          if (!getToken("bot")) break; // no Slack: the terminal asks as usual
+          const d = await onPermissionRequest(input as PermissionInput, botClient());
+          if (d) out(d);
+          break;
+        }
+        case "pre-tool-use": {
+          if (!getToken("bot")) break;
+          const d = await onAskUserQuestion(input as PermissionInput, botClient());
+          if (d) out(d);
+          break;
+        }
       }
     } catch (err) {
       try {

@@ -1,3 +1,4 @@
+import { decidedBlocks, loadApproval, saveApproval, verdictText, type Decision } from "./approve.ts";
 import { answeredBlocks, answersText, loadAsk, readAnswers, saveAsk } from "./ask.ts";
 import { loadConfig } from "./config.ts";
 import { pidAlive } from "./fsutil.ts";
@@ -38,17 +39,30 @@ export function createInteractionHandler(port: InteractPort, log: (line: string)
   return async (raw: Record<string, unknown>): Promise<void> => {
     const p = raw as BlockActionsPayload;
     if (p.type !== "block_actions" || !p.user || !p.actions?.length) return;
-    const action = p.actions.find((a) => a.action_id === "submit");
-    if (!action) return; // a selection change; nothing to do until Submit
-
     const respond = (text: string) =>
       p.response_url ? port.respond(p.response_url, text).catch((err) => log(`respond: ${(err as Error).message}`)) : Promise.resolve();
+    const perm = p.actions.find((a) => a.action_id.startsWith("perm_"));
+    const action = p.actions.find((a) => a.action_id === "submit");
+    if (!perm && !action) return; // a selection change; nothing to do until Submit
 
     if (!loadConfig().allowlist.includes(p.user.id)) {
       log(`click ignored: ${p.user.id} is not on the allowlist`);
       await respond("🔒 You are not paired with this CC on Slack bot.");
       return;
     }
+
+    if (perm) {
+      const decision = ({ perm_allow: "allow", perm_always: "always", perm_deny: "deny" } as Record<string, Decision>)[perm.action_id];
+      const a = loadApproval(perm.value ?? "");
+      if (!decision || !a) return respond("This request has expired.");
+      if (a.status !== "open") return respond("This request is already answered.");
+      saveApproval({ ...a, status: "decided", decision, by: p.user.id, at: Date.now() });
+      const verdict = verdictText(decision, p.user.id);
+      await port.update(a.channel, a.messageTs, verdict, decidedBlocks(a, verdict)).catch((err) => log(`update approval: ${(err as Error).message}`));
+      log(`approval ${a.id} for ${a.handle}: ${decision}`);
+      return;
+    }
+    if (!action) return;
     const askId = action.value ?? "";
     const state = loadAsk(askId);
     if (!state) {
