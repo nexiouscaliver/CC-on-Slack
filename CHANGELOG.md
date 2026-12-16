@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Shell commands from Slack.** `$ <command>` or `!sh <command>` runs on the computer as you after a **Run / Cancel** card; output comes back masked; `!kill` stops it.
 - **`@CC on Slack` in channels**, the **Send to a session** message shortcut, and an **App Home** tab with every session, its state and its controls.
 - CLI: `dirs`, `config`, `env`, `secret`, `exec`.
+- The App Home tab shows each session as a short card with its state, current task and a **Send a task** button.
+- `cc-on-slack manifest --command /name` gives the slash command a name of your own. Slack gives a command name to the most recently installed app in a workspace, so two people running CC on Slack in one workspace need different names; a command that reaches someone else's bot now says so.
 
 ### Security
 
@@ -19,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Approval cards escape what they show and never hide part of what is approved. *Always allow* is limited to the session.
 - A secret reaches a command only through a one-time grant the hook makes for that exact command, and asks for approval unless the secret is trusted on the computer.
 - Skills pre-allow only the subcommands they use.
+- In a channel, a mention carries tasks only: commands, shell commands and status answers stay in the DM.
 
 ### Changed
 
