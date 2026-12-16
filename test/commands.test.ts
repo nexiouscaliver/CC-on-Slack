@@ -45,7 +45,7 @@ describe("/cc slash command", () => {
     saveListener(listener("secret-project"));
     for (const t of ["sessions", "send secret do it", "stop secret", "forget secret"]) {
       const r = run(t, "U2");
-      expect(r.response.text).toContain("not paired");
+      expect(r.response.text).toContain("not paired with you");
       expect(r.response.text).not.toContain("secret-project");
       expect(r.after).toBeUndefined();
     }

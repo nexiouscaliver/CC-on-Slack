@@ -168,7 +168,12 @@ export function handleSlash(p: SlashPayload, port: SlashPort, log: (line: string
   const cfg = loadConfig();
   if (!cfg.allowlist.includes(p.user_id)) {
     log(`slash refused: ${p.user_id} is not on the allowlist (${cfg.allowlist.length} paired)`);
-    return reply(`🔒 You are not paired with this CC on Slack bot. Your Slack id is \`${p.user_id}\`.`);
+    return reply(
+      [
+        `🔒 This \`${p.command}\` reached a CC on Slack bot that is not paired with you.`,
+        `Slack gives a command name to only one app per workspace: the one installed most recently. If you run your own CC on Slack, its DM and \`!\` commands still work; for a slash command of your own, run \`cc-on-slack manifest --json --command /another-name\` and paste that into your app's manifest. Your Slack id is \`${p.user_id}\`.`,
+      ].join("\n"),
+    );
   }
 
   const raw = (p.text ?? "").trim();
