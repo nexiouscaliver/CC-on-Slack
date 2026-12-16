@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-16
+
+### Added
+
+- **Sessions started from Slack.** `!new <task>` starts a Claude Code background session (`claude --bg`) in an allowed folder, with `dir=`, `model=`, `mode=` and `name=` options anywhere in the message. Its thread is the conversation. `!status`, `!context`, `!compact`, `!clear`, `!model`, `!mode`, `!cd`, `!stop`, `!end`, and `/<command>` for built-in and plugin slash commands control it. Plugins and skills work as in the terminal.
+- **Approvals in Slack.** A `PermissionRequest` hook posts the exact command or change with **Allow / Always allow / Deny**; a `PreToolUse` hook turns the model's own `AskUserQuestion` into clickable choices.
+- **Environment variables and secrets.** `!env set NAME=value`; `!secret set NAME` opens a private form that stores the value in the OS secret store. Sessions use `$NAME`; the value is injected into that command only and masked in its output.
+- **Shell commands from Slack.** `$ <command>` or `!sh <command>` runs on the computer as you after a **Run / Cancel** card; output comes back masked; `!kill` stops it.
+- **`@CC on Slack` in channels**, the **Send to a session** message shortcut, and an **App Home** tab with every session, its state and its controls.
+- CLI: `dirs`, `config`, `env`, `secret`, `exec`.
+
+### Security
+
+- Folders, unsafe permission modes and extra slash commands can only be allowed on the computer. Commands that change permissions, settings, MCP servers or plugins, or write files the user names, are refused from Slack.
+- Approval cards escape what they show and never hide part of what is approved. *Always allow* is limited to the session.
+- A secret reaches a command only through a one-time grant the hook makes for that exact command, and asks for approval unless the secret is trusted on the computer.
+- Skills pre-allow only the subcommands they use.
+
+### Changed
+
+- The manifest adds `app_mentions:read`, the `app_mention` and `app_home_opened` events, the Home tab and the message shortcut. Existing apps: update the manifest once and reinstall.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

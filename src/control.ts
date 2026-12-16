@@ -189,6 +189,7 @@ export function bangHelp(): string {
     "",
     "**Everything else**",
     "• `!sessions` · `!dirs` · `!help`",
+    "• In a channel: `@CC on Slack name: task`. On any message: ⋯ → *Send to a session*. The bot's *Home* tab shows every session with its controls.",
     "",
     "Model, mode, slash commands and `!stop` need a session started from Slack (`!new`); a terminal session can't be driven that way. Commands that change permissions, folders, hooks or settings are refused from Slack.",
   ].join("\n");

@@ -17,6 +17,8 @@ import { appendEvent } from "./spool.ts";
 import { ClaudeCli } from "./claude.ts";
 import { createControl, isSlashCommand, parseBang, type Control } from "./control.ts";
 import { pluginDirFor } from "./plugin.ts";
+import { createSurfaces, stripMention, type Surfaces } from "./surfaces.ts";
+import type { ExtraActions } from "./interact.ts";
 
 const IDLE_EXIT_MS = 15 * 60_000;
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -97,7 +99,12 @@ export async function runDaemon(): Promise<void> {
   const pluginDir = await pluginDirFor(claude);
   log(pluginDir ? `sessions from Slack load the plugin from ${pluginDir}` : "sessions from Slack use the installed plugin");
   const control = createControl({ port: bot, claude, log, pluginDir: () => loadConfig().pluginDir ?? pluginDir });
-  const onEvent = createMessageHandler(bot, log, control);
+  const onMessage = createMessageHandler(bot, log, control);
+  const surfaces = createSurfaces(bot, control, log);
+  const onEvent = async (ev: Record<string, unknown>): Promise<void> => {
+    if (ev.type === "app_home_opened") return surfaces.onHomeOpened(ev as { user?: string; tab?: string });
+    return onMessage(ev);
+  };
   const onSlashCommand = (payload: Record<string, unknown>) => {
     const p = payload as unknown as SlashPayload;
     log(`slash ${p.command} ${(p.text ?? "").split(/\s+/)[0] ?? ""} from ${p.user_id}`);
@@ -113,7 +120,7 @@ export async function runDaemon(): Promise<void> {
   const onInteractive = createInteractionHandler(
     { update: (c, ts, text, blocks) => bot.update(c, ts, text, blocks), respond: respondViaUrl },
     log,
-    createExtraActions(bot, log),
+    combineExtras(createExtraActions(bot, log), surfaces),
   );
   pruneAsks();
   const socket = new SocketModeClient(app, { onEvent, onSlashCommand, onInteractive, log });
@@ -138,6 +145,17 @@ export async function runDaemon(): Promise<void> {
   }
 }
 
+/** Secret and shell buttons first, then the App Home and shortcut surfaces. */
+export function combineExtras(base: ExtraActions, surfaces: Surfaces): ExtraActions {
+  return {
+    onAction: async (a, p) => (await base.onAction(a, p)) || surfaces.onAction(a, p),
+    onViewSubmission: async (p) => {
+      if (!(await surfaces.onViewSubmission(p))) await base.onViewSubmission(p);
+    },
+    onShortcut: (p) => surfaces.onShortcut(p),
+  };
+}
+
 /** What the message handler needs from Slack; a fake in tests. */
 export interface BotPort {
   postMarkdown(channel: string, markdown: string, threadTs?: string): Promise<string[]>;
@@ -155,12 +173,20 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
   return async (raw: Record<string, unknown>): Promise<void> => {
     const ev = raw as unknown as SlackMessageEvent;
     let cfg = loadConfig();
-    if (!isPersonDm(ev, cfg.botUserId) || !ev.user) return;
+    // `@CC on Slack name: task` in a channel: the same as a DM, answered in the channel's thread.
+    const mention = ev.type === "app_mention";
+    if (mention) {
+      if (!ev.user || ev.bot_id || ev.user === cfg.botUserId) return;
+    } else if (!isPersonDm(ev, cfg.botUserId) || !ev.user) return;
     if (seen.has(ev.ts)) return;
     seen.add(ev.ts);
     if (seen.size > 1000) seen.delete(seen.values().next().value as string);
 
     const access = decideAccess(ev.user, cfg);
+    if (mention && access !== "allowed") {
+      log(`${ev.ts} mention ignored: ${ev.user} is not paired (pairing happens in the DM)`);
+      return;
+    }
     if (access === "ignore") {
       log(`${ev.ts} ignored: ${ev.user} is not on the allowlist`);
       return;
@@ -185,12 +211,12 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
       return;
     }
 
-    if (cfg.dmChannels?.[ev.user] !== ev.channel) {
+    if (!mention && cfg.dmChannels?.[ev.user] !== ev.channel) {
       const user = ev.user;
       updateConfig((c) => ({ ...c, dmChannels: { ...c.dmChannels, [user]: ev.channel } }));
     }
 
-    const text = (ev.text ?? "").trim();
+    const text = (mention ? (stripMention(ev.text ?? "", cfg.botUserId) ?? "") : (ev.text ?? "")).trim();
     const listeners = allListeners();
     const live = listeners.filter((l) => isLive(l));
     const word = text.toLowerCase();

@@ -103,6 +103,11 @@ export class Slack {
     }
   }
 
+  /** Show a view on the user's App Home tab. */
+  async publishHome(user: string, view: unknown): Promise<void> {
+    await this.call("views.publish", { user_id: user, view });
+  }
+
   /** Open a modal; needs the trigger_id of a click from the last 3 seconds. */
   async openView(triggerId: string, view: unknown): Promise<void> {
     await this.call("views.open", { trigger_id: triggerId, view });

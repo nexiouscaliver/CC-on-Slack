@@ -6,17 +6,21 @@ Ideas move from here into issues when someone picks them up. Comments and votes 
 
 Clickable questions; live progress messages; "needs you" pings; guaranteed final reports (see the [CHANGELOG](CHANGELOG.md)).
 
-## v0.4: control from your phone
+## Done in v0.4
 
-- **Approve tool calls from Slack.** A `PermissionRequest` hook posts the pending call with Allow / Deny buttons and returns your choice; the terminal prompt stays as the fallback.
-- **Sessions from Slack.** `/cc new <project> <task>` starts a background session in an allowed project folder.
-- **Sticky routing.** A message with no name goes to the session you talked to last.
+Sessions started and controlled from Slack, approvals and questions as cards, environment variables and hidden secrets, shell commands, `@mention`, the message shortcut and App Home.
 
-## v0.5: polish
+## v0.5: work with results
 
-- Files both ways: download attachments for the session; upload results.
-- An App Home tab listing sessions and their state, and a `/cc` slash command in any channel.
-- An optional channel mode (Claude Code channels) for sessions started with that flag.
+- Files both ways: attachments you send are downloaded for the session; results come back as files.
+- A live checklist in the progress message, built from the session's todo list, and buttons on the final report (Open diff, Retry, Continue).
+- Slack's assistant status indicator while a session works.
+- Sticky routing: a message with no name goes to the session you talked to last.
+
+## v0.6: scheduled and shared
+
+- Scheduled tasks from Slack (`!every 1h check the deploy`).
+- Channel mode: a session bound to a channel, answering everyone you allow there.
 
 ## Later
 

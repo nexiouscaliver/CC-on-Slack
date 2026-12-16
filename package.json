@@ -1,6 +1,6 @@
 {
   "name": "cc-on-slack",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Drive your Claude Code sessions from a Slack DM: each message wakes only the session it is addressed to, and the answer comes back in the thread.",
   "license": "MIT",
   "author": "nexiouscaliver",

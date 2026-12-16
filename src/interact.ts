@@ -14,13 +14,14 @@ export interface InteractPort {
   respond(responseUrl: string, text: string): Promise<void>;
 }
 
-interface BlockActionsPayload {
+export interface BlockActionsPayload {
   type?: string;
   user?: { id: string };
   response_url?: string;
   trigger_id?: string;
   view?: { callback_id?: string; private_metadata?: string; state?: { values?: Record<string, Record<string, { value?: string }>> } };
-  actions?: Array<{ action_id: string; block_id?: string; value?: string; action_ts?: string }>;
+  actions?: Array<{ action_id: string; block_id?: string; value?: string; action_ts?: string; selected_option?: { value: string } }>;
+  callback_id?: string;
   state?: { values?: Record<string, Record<string, never>> };
 }
 
@@ -42,8 +43,10 @@ export async function respondViaUrl(responseUrl: string, text: string): Promise<
 /** Buttons and forms beyond questions and approvals: secrets and shell commands. */
 export interface ExtraActions {
   /** Return true when the click was handled. */
-  onAction(action: { action_id: string; value?: string }, p: BlockActionsPayload): Promise<boolean>;
+  onAction(action: { action_id: string; value?: string; selected_option?: { value: string } }, p: BlockActionsPayload): Promise<boolean>;
   onViewSubmission(p: BlockActionsPayload): Promise<void>;
+  /** A message shortcut (the ⋯ menu on a message). */
+  onShortcut?(p: Record<string, unknown>): Promise<void>;
 }
 
 export function createInteractionHandler(port: InteractPort, log: (line: string) => void, extra?: ExtraActions) {
@@ -53,6 +56,7 @@ export function createInteractionHandler(port: InteractPort, log: (line: string)
       if (!loadConfig().allowlist.includes(p.user.id)) return log(`form ignored: ${p.user.id} is not on the allowlist`);
       return extra.onViewSubmission(p);
     }
+    if ((p.type === "message_action" || p.type === "shortcut") && extra?.onShortcut) return extra.onShortcut(raw);
     if (p.type !== "block_actions" || !p.user || !p.actions?.length) return;
     if (extra && loadConfig().allowlist.includes(p.user.id)) {
       for (const a of p.actions) if (await extra.onAction(a, p)) return;

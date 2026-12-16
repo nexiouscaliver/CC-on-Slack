@@ -5,8 +5,8 @@
 <h1 align="center">CC on Slack</h1>
 
 <p align="center">
-  <strong>Drive your Claude Code sessions from a Slack DM.</strong><br>
-  Each message wakes only the session it is addressed to, and the answer comes back in the thread.
+  <strong>Run and drive your Claude Code sessions from Slack.</strong><br>
+  Start sessions, send tasks, approve tool calls, answer questions, run commands: all from your phone.
 </p>
 
 <p align="center">
@@ -35,6 +35,11 @@ session "api":     ✅ Fixed in src/billing/webhooks.py, tests green.
 - **Zero cost while idle.** Slack pushes messages over Socket Mode. Nothing polls Slack and no session spends tokens waiting.
 - **Names you don't have to type out.** A session is named after its title (or a name you choose). Any unique beginning of the name works: `api:` for `api-migration-tests`. With one session listening you can skip the name.
 - **Threads are conversations.** Reply in a thread and it goes back to the session that answered there.
+- **Start sessions from Slack.** `!new fix the flaky test dir=api model=sonnet` starts a real Claude Code session on your computer, in a folder you allowed. Change its model or folder, `/compact` it, check its context or stop it, all from the thread. Plugins and skills work as usual, so `/regenloop:regenloop-run …` works from Slack too.
+- **Approve from your phone.** Permission prompts arrive as cards with the exact command or change and **Allow / Always allow / Deny** buttons.
+- **Secrets the model never sees.** `!secret set API_KEY` opens a private form; sessions write `$API_KEY` in a command and the value is injected only into that command and masked in its output.
+- **Shell commands without a model.** `$ git push` runs on your computer after you confirm it, and the output comes back in the thread.
+- **Everywhere in Slack.** `@CC on Slack api: …` in a channel, **Send to a session** on any message's ⋯ menu, and an App Home tab with every session and its controls.
 - **Clickable questions.** A session can ask you to choose, like Claude Code's own questions: radio buttons or checkboxes, recommended options pre-selected, one **Submit**.
 - **Updates you can count on.** Plugin hooks keep a live progress message in the thread, announce permission prompts, and make sure every task ends with a report, whatever the model decides.
 - **Locked to you.** The first person to DM the bot gets a pairing code that only someone at your terminal can confirm. After that, everyone else is ignored.
@@ -129,13 +134,31 @@ Run `/cc-on-slack:setup` in a session and it walks you through these steps, or d
 
 The session reacts 👀 when the message arrives and ✅, ❌ or ⏸ when it is done, failed, or waiting on you.
 
+**Sessions started from Slack, and other `!` commands** (in the DM, in a thread, or after `@CC on Slack` in a channel; `!help` lists them all)
+
+| You send | Does |
+|---|---|
+| `!new <task> [dir=… model=… mode=… name=…]` | Start a new session in an allowed folder, with the task; its thread is the conversation |
+| `!status` · `!context [full]` | What the session is doing · how full its context is |
+| `!compact [instructions]` · `!clear` | Compact or clear its conversation |
+| `!model <name>` · `!mode <mode>` · `!cd <folder>` | Switch model or permission mode, or move to another folder |
+| `!stop` · `!end` | Stop the current turn · end the session |
+| `/<command>` | Run a slash command in the session: built-in ones such as `/compact` and `/review`, and any command of an installed plugin |
+| `$ <command>` or `!sh <command>` | Run a shell command on the computer as you, after a **Run / Cancel** card; `!kill` stops it |
+| `!env` · `!env set NAME=value` | Plain variables for new sessions and `$` commands |
+| `!secret` · `!secret set NAME` | Secrets, entered in a private form; use them as `$NAME` |
+| `!dirs` · `!sessions` | Allowed folders · who is listening |
+
+Before the first `!new`, allow a folder on the computer: `cc-on-slack dirs root ~/work` (add short names with `cc-on-slack dirs add api ~/work/api`).
+
 ### What you see in a task's thread
 
 | When | What appears | Who makes sure |
 |---|---|---|
 | The session starts working | 🔵 a progress message: time, steps, the latest actions, the session's own note. It is edited in place, at most every 20 seconds. | `PostToolUse` hook |
 | It needs a decision | A question with radio buttons or checkboxes; your choice goes straight back to the session | the `inbox` skill (`cc-on-slack ask`) |
-| It hits a permission prompt | ⏸ *Needs you in the terminal* with the prompt | `Notification` hook |
+| It hits a permission prompt | 🔐 a card with the exact command or change: **Allow**, **Always allow** (this session only) or **Deny** | `PermissionRequest` hook |
+| It asks you something itself | Its question as clickable choices | `PreToolUse` hook on `AskUserQuestion` |
 | It finishes | Its report, ✅ or ❌ on your message, and the progress message turns into ✅ *Done* | `Stop` hook: a turn cannot end with the task open; if the model still sends no report, the hook posts its last message |
 | The session closes mid-task | 📴 *closed before finishing* | `SessionEnd` hook |
 
@@ -147,18 +170,22 @@ Anyone who can send tasks through the bot can make your computer run Claude Code
 - The bot can only read messages sent to it. It cannot read your other DMs or channels.
 - Tokens live in the OS keychain, never in the repo or the chat.
 - Messages are treated as if you typed them in the terminal, so Claude Code's permission mode still applies. Pick the mode that matches what you want to allow from your phone.
+- Sessions from Slack start only inside folders you allowed on the computer. From Slack, only safe built-in slash commands and commands of plugins you installed run; `bypassPermissions` and `dontAsk` need `cc-on-slack config allow-unsafe-modes on` on the computer.
+- Approval cards escape everything they show, attach anything too long to show in full (or offer only **Deny**), and *Always allow* only adds a rule for the current session.
+- Secret values stay in the OS secret store. A command that uses one runs through a one-time grant made for that exact command, and asks you first unless you trusted the secret on the computer (`cc-on-slack secret trust NAME`). A session could still misuse a secret it is allowed to use, so trust only what you would type yourself.
+- `$` commands run as you without a model, after a confirmation card.
 
 See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability.
 
 ## Limits
 
 - A session receives messages only while it is open.
-- Permission prompts are announced in Slack but answered in the terminal (approving from Slack is planned).
+- Sessions started from Slack run in the background; open one in a terminal with `claude attach <id>` (shown by `!status`).
 - Attachments you send are passed by name only for now.
 
 ## Roadmap
 
-Approve tool calls from Slack, "done" and "needs you" pings, starting and stopping sessions from Slack, a live progress message, and file transfer. See [ROADMAP.md](ROADMAP.md).
+Files both ways, a live checklist and result buttons, scheduled tasks, and the road to a stable 1.0. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

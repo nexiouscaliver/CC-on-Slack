@@ -9,12 +9,17 @@ display_information:
   background_color: "#1f2937"
 features:
   app_home:
-    home_tab_enabled: false
+    home_tab_enabled: true # dashboard: sessions, controls, folders, secrets
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
     display_name: CC on Slack
     always_online: true
+  shortcuts:
+    - name: Send to a session
+      type: message
+      callback_id: send_to_session
+      description: Hand this message to one of your coding sessions
   slash_commands:
     - command: /cc
       description: Your coding sessions from Slack. Try /cc help
@@ -29,12 +34,15 @@ oauth_config:
       - files:write # attach reports and files to replies
       - commands # the /cc slash command
       - im:write # open your DM with the bot for /cc send
+      - app_mentions:read # @CC on Slack in a channel
 settings:
   event_subscriptions:
     bot_events:
       - message.im
+      - app_mention
+      - app_home_opened
   interactivity:
-    is_enabled: true # clickable questions (Socket Mode: no request URL needed)
+    is_enabled: true # buttons, forms and the shortcut (Socket Mode: no request URL needed)
   org_deploy_enabled: false
   socket_mode_enabled: true
   token_rotation_enabled: false
