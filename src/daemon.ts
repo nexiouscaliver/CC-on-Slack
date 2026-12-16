@@ -3,7 +3,7 @@ import { openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { decideAccess, isPersonDm, issuePairing, type SlackMessageEvent } from "./access.ts";
 import { handleSlash, helpText, MARKDOWN, sessionsText, statusText, type SlashPayload } from "./commands.ts";
-import { loadConfig, saveConfig } from "./config.ts";
+import { loadConfig, updateConfig } from "./config.ts";
 import { ensureDir, pidAlive } from "./fsutil.ts";
 import { paths, stateDir } from "./paths.ts";
 import { allListeners, isLive, type Listener } from "./registry.ts";
@@ -81,8 +81,7 @@ export async function runDaemon(): Promise<void> {
 
   try {
     const me = await bot.authTest();
-    const cfg = loadConfig();
-    saveConfig({ ...cfg, botUserId: me.user_id, team: { id: me.team_id, name: me.team, url: me.url } });
+    updateConfig((cfg) => ({ ...cfg, botUserId: me.user_id, team: { id: me.team_id, name: me.team, url: me.url } }));
     log(`bot ${me.user_id} in ${me.team}`);
   } catch (err) {
     log(`auth.test failed: ${(err as Error).message}`);
@@ -152,8 +151,12 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void) 
       return;
     }
     if (access === "offer-pairing") {
-      const r = issuePairing(cfg, ev.user, ev.channel);
-      saveConfig(r.cfg);
+      const user = ev.user;
+      let r!: ReturnType<typeof issuePairing>;
+      updateConfig((c) => {
+        r = issuePairing(c, user, ev.channel);
+        return r.cfg;
+      });
       await bot.postMarkdown(
         ev.channel,
         [
@@ -168,7 +171,8 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void) 
     }
 
     if (cfg.dmChannels?.[ev.user] !== ev.channel) {
-      saveConfig({ ...cfg, dmChannels: { ...cfg.dmChannels, [ev.user]: ev.channel } });
+      const user = ev.user;
+      updateConfig((c) => ({ ...c, dmChannels: { ...c.dmChannels, [user]: ev.channel } }));
     }
 
     const text = (ev.text ?? "").trim();

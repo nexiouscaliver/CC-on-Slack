@@ -45,3 +45,14 @@ export function loadConfig(): Config {
 export function saveConfig(cfg: Config): void {
   writeJson(paths.config, cfg);
 }
+
+/**
+ * Read, change and write the config in one synchronous step. Use this, never a
+ * config read before an `await`: writing back a stale copy could undo an access
+ * change (a revoke) made meanwhile from the terminal.
+ */
+export function updateConfig(change: (cfg: Config) => Config): Config {
+  const next = change(loadConfig());
+  saveConfig(next);
+  return next;
+}

@@ -115,6 +115,20 @@ describe("/cc slash command", () => {
     expect(loadConfig().dmChannels).toEqual({ U1: "D-U1" });
   });
 
+  test("a revoke made while /cc send waits on Slack is not undone", async () => {
+    saveConfig({ ...loadConfig(), allowlist: ["U1", "U9"] });
+    saveListener(listener("api"));
+    const slow = new FakePort();
+    slow.openDm = async (user: string) => {
+      // The terminal revokes U9 while Slack is still answering.
+      saveConfig({ ...loadConfig(), allowlist: ["U1"] });
+      return `D-${user}`;
+    };
+    await handleSlash({ command: "/cc", text: "send api hi", user_id: "U1" }, slow).after?.();
+    expect(loadConfig().allowlist).toEqual(["U1"]);
+    expect(loadConfig().dmChannels).toEqual({ U1: "D-U1" });
+  });
+
   test("send reuses the DM channel remembered from pairing", async () => {
     saveConfig({ ...loadConfig(), dmChannels: { U1: "D-known" } });
     saveListener(listener("api"));

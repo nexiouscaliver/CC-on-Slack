@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { loadConfig, saveConfig, type Config } from "./config.ts";
+import { loadConfig, updateConfig, type Config } from "./config.ts";
 import { allListeners, isLive, removeListener, type Listener } from "./registry.ts";
 import { appendEvent } from "./spool.ts";
 import { messageLink } from "./slack.ts";
@@ -253,10 +253,10 @@ export function handleSlash(p: SlashPayload, port: SlashPort, log: (line: string
 
 /** The user's DM with the bot: remembered from pairing or their messages, else opened. */
 async function dmChannel(user: string, port: SlashPort): Promise<string> {
-  const cfg = loadConfig();
-  const known = cfg.dmChannels?.[user];
+  const known = loadConfig().dmChannels?.[user];
   if (known) return known;
   const dm = await port.openDm(user);
-  saveConfig({ ...cfg, dmChannels: { ...cfg.dmChannels, [user]: dm } });
+  // Re-read after the await and change only this entry.
+  updateConfig((cfg) => ({ ...cfg, dmChannels: { ...cfg.dmChannels, [user]: dm } }));
   return dm;
 }
