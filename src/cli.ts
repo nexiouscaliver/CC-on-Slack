@@ -547,8 +547,19 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
   },
 
   /** The Slack app manifest, as YAML (default) or `--json` for the JSON tab of Slack's editor. */
+  /**
+   * The Slack app manifest, as YAML (default) or `--json`. `--command /name` renames
+   * the slash command: Slack gives a command name to one app per workspace, so two
+   * people running CC on Slack in the same workspace need different names.
+   */
   manifest: (args) => {
-    const yaml = readFileSync(MANIFEST, "utf8");
+    let yaml = readFileSync(MANIFEST, "utf8");
+    const at = args.indexOf("--command");
+    if (at >= 0) {
+      const name = args[at + 1] ?? "";
+      if (!/^\/[a-z0-9][a-z0-9_-]{0,30}$/.test(name)) die("usage: cc-on-slack manifest [--json] [--command /name]  (lower case, digits, - and _)", 2);
+      yaml = yaml.replace("    - command: /cc\n", `    - command: ${name}\n`).replace("Try /cc help", `Try ${name} help`);
+    }
     out(args.includes("--json") ? JSON.stringify(Bun.YAML.parse(yaml), null, 2) : yaml.trimEnd());
   },
 

@@ -110,7 +110,7 @@ Run `/cc-on-slack:setup` in a session and it walks you through these steps, or d
 | `/cc-on-slack:inbox my-name` | Listen under a name you choose |
 | `/cc-on-slack:inbox stop` · `status` | Stop listening · show who listens |
 
-**In Slack: the `/cc` command** (works in any channel; only you see the answer, and nothing wakes)
+**In Slack: the `/cc` command** (Slack gives each command name to one app per workspace; if someone else in yours runs CC on Slack too, pick another name with `cc-on-slack manifest --json --command /mycc`) (works in any channel; only you see the answer, and nothing wakes)
 
 | Command | Does |
 |---|---|
