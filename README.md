@@ -134,7 +134,7 @@ Run `/cc-on-slack:setup` in a session and it walks you through these steps, or d
 
 The session reacts 👀 when the message arrives and ✅, ❌ or ⏸ when it is done, failed, or waiting on you.
 
-**Sessions started from Slack, and other `!` commands** (in the DM, in a thread, or after `@CC on Slack` in a channel; `!help` lists them all)
+**Sessions started from Slack, and other `!` commands** (in your DM with the bot or one of its threads; `!help` lists them all. In a channel, `@CC on Slack` carries tasks only, so nobody else sees command output)
 
 | You send | Does |
 |---|---|
