@@ -162,9 +162,11 @@ describe("App Home", () => {
     saveListener(listener("api", { kind: "managed", bgId: "aaaa1111", current: { text: "run tests", channel: "D1", ts: "1", threadTs: "1", since: Date.now(), note: "3 of 5" } }));
     saveListener(listener("term"));
     const blocks = JSON.stringify((homeView() as { blocks: unknown[] }).blocks);
-    expect(blocks).toContain("`api`");
+    expect(blocks).toContain("*api*");
+    expect(blocks).toContain("Working");
     expect(blocks).toContain("3 of 5");
-    expect(blocks).toContain("`term`");
+    expect(blocks).toContain("*term*");
+    expect(blocks.match(/home_send/g)).toHaveLength(2);
     expect(blocks.match(/home_session/g)).toHaveLength(1);
     expect(blocks).not.toContain("home_new"); // no folder allowed yet
     saveConfig({ ...loadConfig(), roots: [home.dir] });
@@ -177,7 +179,7 @@ describe("App Home", () => {
     await surfaces.onHomeOpened({ user: "U9", tab: "home" });
     await surfaces.onHomeOpened({ user: "U1", tab: "messages" });
     expect(slack.homes.map((h) => h.user)).toEqual(["U1", "U9"]);
-    expect(JSON.stringify(slack.homes[1]?.view)).toContain("not paired");
-    expect(JSON.stringify(slack.homes[1]?.view)).not.toContain("Sessions");
+    expect(JSON.stringify(slack.homes[1]?.view)).toContain("belongs to someone else");
+    expect(JSON.stringify(slack.homes[1]?.view)).not.toContain("home_new");
   });
 });

@@ -93,70 +93,117 @@ function shortTime(ms: number): string {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`;
 }
 
+const ctx = (...texts: string[]): Block => ({ type: "context", elements: texts.map((text) => ({ type: "mrkdwn", text })) });
+
+function stateLine(l: Listener): string {
+  if (!l.current) return "⚪ *Idle*";
+  if (l.current.waiting) return `🟡 *Waiting on you* · ${shortTime(l.current.since)}`;
+  return `🟢 *Working* · ${shortTime(l.current.since)}`;
+}
+
+function sessionBlocks(l: Listener): Block[] {
+  const title = l.title && l.title !== l.handle ? `  ${escapeMrkdwn(l.title.slice(0, 80))}` : "";
+  const task = l.current ? `\n>${escapeMrkdwn(l.current.text.replace(/\s+/g, " ").slice(0, 140))}` : "";
+  const note = l.current?.note ? `\n_${escapeMrkdwn(l.current.note.slice(0, 140))}_` : "";
+  const managed = l.kind === "managed";
+  const accessory = managed
+    ? {
+        type: "overflow",
+        action_id: "home_session",
+        options: [
+          ...(l.current ? [{ text: plain("Stop this turn"), value: JSON.stringify({ a: "stop", h: l.handle }) }] : []),
+          { text: plain("Show context"), value: JSON.stringify({ a: "context", h: l.handle }) },
+          { text: plain("Compact"), value: JSON.stringify({ a: "compact", h: l.handle }) },
+          { text: plain("End session"), value: JSON.stringify({ a: "end", h: l.handle }) },
+        ],
+      }
+    : undefined;
+  return [
+    {
+      type: "section",
+      text: { type: "mrkdwn", text: `*${escapeMrkdwn(l.handle)}*${title}\n${stateLine(l)}${task}${note}` },
+      ...(accessory ? { accessory } : {}),
+    },
+    {
+      type: "actions",
+      elements: [{ type: "button", action_id: "home_send", value: l.sessionId, text: plain("Send a task") }],
+    },
+    ctx(
+      [
+        managed ? "Started from Slack" : "Terminal session",
+        escapeMrkdwn(shortPathOf(l.cwd)),
+        ...(l.model ? [escapeMrkdwn(l.model)] : []),
+        `${l.handled} task${l.handled === 1 ? "" : "s"} done`,
+      ].join("  ·  "),
+    ),
+  ];
+}
+
 /** The App Home tab: who is listening, what they are doing, and the controls. */
 export function homeView(listeners: Listener[] = allListeners()): unknown {
   const cfg = loadConfig();
   const live = listeners.filter((l) => isLive(l));
+  const working = live.filter((l) => l.current && !l.current.waiting).length;
+  const waiting = live.filter((l) => l.current?.waiting).length;
   const canStart = roots(cfg).length > 0;
+  const summary = live.length
+    ? [`${live.length} listening`, ...(working ? [`${working} working`] : []), ...(waiting ? [`${waiting} waiting on you`] : [])].join("  ·  ")
+    : "No session is listening";
   const blocks: Block[] = [
-    { type: "header", text: plain("CC on Slack") },
+    { type: "header", text: plain("Your sessions") },
+    ctx(`${summary}  ·  updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`),
     {
       type: "actions",
       elements: [
-        ...(canStart ? [{ type: "button", action_id: "home_new", style: "primary", text: plain("➕ New session") }] : []),
-        { type: "button", action_id: "home_refresh", text: plain("↻ Refresh") },
+        ...(canStart ? [{ type: "button", action_id: "home_new", style: "primary", text: plain("New session") }] : []),
+        { type: "button", action_id: "home_refresh", text: plain("Refresh") },
       ],
     },
     { type: "divider" },
-    md(`*Sessions* (${live.length} listening)`),
   ];
-  if (!live.length) blocks.push(md("_None listening. Start one with the button, `!new <task>` in the DM, or `/cc-on-slack:inbox` in a terminal session._"));
-  for (const l of live) {
-    const state = l.current
-      ? l.current.waiting
-        ? `⏸ waiting on you: _${escapeMrkdwn(l.current.text.slice(0, 80))}_`
-        : `🔵 working ${shortTime(l.current.since)}: _${escapeMrkdwn(l.current.text.slice(0, 80))}_${l.current.note ? `\n↳ ${escapeMrkdwn(l.current.note.slice(0, 120))}` : ""}`
-      : "⚪ idle";
-    const where = `${l.kind === "managed" ? "🤖 from Slack" : "💻 terminal"} · \`${escapeMrkdwn(shortPathOf(l.cwd))}\`${l.model ? ` · ${escapeMrkdwn(l.model)}` : ""} · ${l.handled} done`;
-    blocks.push({
-      type: "section",
-      text: { type: "mrkdwn", text: `*\`${escapeMrkdwn(l.handle)}\`* ${escapeMrkdwn(l.title)}\n${state}\n${where}` },
-      ...(l.kind === "managed"
-        ? {
-            accessory: {
-              type: "overflow",
-              action_id: "home_session",
-              options: [
-                ...(l.current ? [{ text: plain("⏹ Stop this turn"), value: JSON.stringify({ a: "stop", h: l.handle }) }] : []),
-                { text: plain("📊 Context"), value: JSON.stringify({ a: "context", h: l.handle }) },
-                { text: plain("🗜 Compact"), value: JSON.stringify({ a: "compact", h: l.handle }) },
-                { text: plain("🚪 End session"), value: JSON.stringify({ a: "end", h: l.handle }) },
-              ],
-            },
-          }
-        : {}),
-    });
+  if (!live.length) {
+    blocks.push(md(canStart ? "Start one with *New session*, or send `!new <task>` to the bot." : "Run `/cc-on-slack:inbox` in a Claude Code session, or allow a folder on the computer (`cc-on-slack dirs root <folder>`) to start sessions from here."));
   }
+  live.forEach((l, i) => {
+    if (i) blocks.push({ type: "divider" });
+    blocks.push(...sessionBlocks(l));
+  });
+  const list = (items: string[], empty: string) => (items.length ? items.map((x) => escapeMrkdwn(x)).join(", ") : empty);
   blocks.push(
     { type: "divider" },
-    md(
-      [
-        `*Folders for new sessions:* ${roots(cfg).length ? roots(cfg).map((r) => `\`${escapeMrkdwn(shortPathOf(r))}\``).join(", ") : "_none yet: `cc-on-slack dirs root <folder>` on the computer_"}`,
-        `*Secrets:* ${cfg.secrets.length ? cfg.secrets.map((s) => `\`${s}\``).join(", ") : "_none_ (`!secret set NAME`)"}`,
-        `*Variables:* ${Object.keys(cfg.env).length ? Object.keys(cfg.env).map((s) => `\`${escapeMrkdwn(s)}\``).join(", ") : "_none_ (`!env set NAME=value`)"}`,
-      ].join("\n"),
-    ),
+    { type: "header", text: plain("Setup") },
     {
-      type: "context",
-      elements: [
-        {
-          type: "mrkdwn",
-          text: "In the DM: `name: task` · `!new <task> dir=… model=…` · `$ <command>` · `!help`. In a channel: `@CC on Slack name: task`. On any message: ⋯ → *Send to a session*.",
-        },
+      type: "section",
+      fields: [
+        { type: "mrkdwn", text: `*Folders*\n${list(roots(cfg).map((r) => shortPathOf(r)), "_none yet_")}` },
+        { type: "mrkdwn", text: `*Secrets*\n${list(cfg.secrets, "_none_")}` },
+        { type: "mrkdwn", text: `*Variables*\n${list(Object.keys(cfg.env), "_none_")}` },
+        { type: "mrkdwn", text: `*Unsafe modes*\n${cfg.allowUnsafeModes ? "allowed" : "off"}` },
       ],
     },
+    ctx("Folders and unsafe modes are changed on the computer. Secrets and variables: `!secret set NAME`, `!env set NAME=value` in the DM."),
+    { type: "divider" },
+    ctx(
+      "*DM:* `name: task`  ·  `!new <task>`  ·  `$ command`  ·  `!help`",
+      "*Channel:* `@CC on Slack name: task`  ·  *Any message:* ⋯ → *Send to a session*",
+    ),
   );
   return { type: "home", blocks };
+}
+
+function sendModal(l: Listener): unknown {
+  return {
+    type: "modal",
+    callback_id: "home_send",
+    private_metadata: l.sessionId,
+    title: plain("Send a task"),
+    submit: plain("Send"),
+    close: plain("Cancel"),
+    blocks: [
+      ctx(`To *${escapeMrkdwn(l.handle)}* in ${escapeMrkdwn(shortPathOf(l.cwd))}. The answer comes in your DM with the bot.`),
+      { type: "input", block_id: "task", label: plain("Task"), element: { type: "plain_text_input", action_id: "v", multiline: true } },
+    ],
+  };
 }
 
 function newSessionModal(): unknown {
@@ -248,8 +295,9 @@ export function createSurfaces(port: SurfacePort, control: Control | undefined, 
 
     async onHomeOpened(ev: { user?: string; tab?: string }): Promise<void> {
       if (ev.tab !== "home" || !ev.user) return;
+      log(`home opened by ${ev.user}`);
       if (!paired(ev.user)) {
-        await port.publishHome(ev.user, { type: "home", blocks: [md("🔐 This bot is not paired with you. DM it to get a pairing code.")] }).catch(() => {});
+        await port.publishHome(ev.user, { type: "home", blocks: [{ type: "header", text: plain("CC on Slack") }, md("This bot belongs to someone else, so there is nothing to show here.")] }).catch(() => {});
         return;
       }
       await refreshHome(ev.user);
@@ -259,6 +307,12 @@ export function createSurfaces(port: SurfacePort, control: Control | undefined, 
       const user = p.user?.id;
       if (action.action_id === "home_refresh" && user) {
         await refreshHome(user);
+        return true;
+      }
+      if (action.action_id === "home_send" && p.trigger_id) {
+        const l = allListeners().find((x) => x.sessionId === action.value && isLive(x));
+        if (l) await port.openView(p.trigger_id, sendModal(l));
+        else if (user) await refreshHome(user);
         return true;
       }
       if (action.action_id === "home_new" && p.trigger_id) {
@@ -285,13 +339,19 @@ export function createSurfaces(port: SurfacePort, control: Control | undefined, 
     async onViewSubmission(p: { user?: { id: string }; view?: { callback_id?: string; private_metadata?: string; state?: { values?: Values } } }): Promise<boolean> {
       const user = p.user?.id;
       const id = p.view?.callback_id;
-      if (id !== "send_to_session" && id !== "home_new") return false;
+      if (id !== "send_to_session" && id !== "home_new" && id !== "home_send") return false;
       if (!user || !paired(user)) return true;
       const values = p.view?.state?.values ?? {};
       const get = (block: string) => {
         const v = values[block]?.v;
         return (v?.selected_option?.value ?? v?.value ?? "").trim();
       };
+      if (id === "home_send") {
+        const task = get("task");
+        if (task && p.view?.private_metadata) await sendTask(user, p.view.private_metadata, task, " (from App Home)");
+        await refreshHome(user);
+        return true;
+      }
       if (id === "home_new") {
         const task = get("task");
         if (task) await sendTask(user, NEW, task, " (from App Home)", { dir: get("dir"), model: get("model"), name: get("name") });

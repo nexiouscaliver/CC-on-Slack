@@ -167,6 +167,7 @@ export function handleSlash(p: SlashPayload, port: SlashPort, log: (line: string
   const reply = (text: string, after?: () => Promise<void>): SlashResult => ({ response: { response_type: "ephemeral", text }, after });
   const cfg = loadConfig();
   if (!cfg.allowlist.includes(p.user_id)) {
+    log(`slash refused: ${p.user_id} is not on the allowlist (${cfg.allowlist.length} paired)`);
     return reply(`🔒 You are not paired with this CC on Slack bot. Your Slack id is \`${p.user_id}\`.`);
   }
 
