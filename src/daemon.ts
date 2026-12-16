@@ -222,7 +222,14 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
     const word = text.toLowerCase();
     // `sessions` and `status` are answered by the bot anywhere; `help` only as a new
     // message, because "help" inside a thread is more likely a question for the session.
-    if (word === "sessions" || word === "status" || (word === "help" && !ev.thread_ts)) {
+    // In a channel everyone there sees the answer: tasks only, never commands whose
+    // output (variables, shell output, context, session state) belongs in the DM.
+    const dmOnly = "🔒 Commands work only in your DM with the bot, where nobody else sees the answer. In a channel, send a task: `@CC on Slack name: task`.";
+    if (mention && word === "status") {
+      await bot.postMarkdown(ev.channel, dmOnly, ev.thread_ts ?? ev.ts);
+      return;
+    }
+    if (word === "sessions" || (word === "status" && !mention) || (word === "help" && !ev.thread_ts)) {
       const body =
         word === "help"
           ? helpText(MARKDOWN)
@@ -236,7 +243,16 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
     const owner = ev.thread_ts ? live.find((l) => l.threads[ev.thread_ts as string] !== undefined) : undefined;
     // `$ git push` is a shell command, the same as `!sh git push`.
     const bang = parseBang(text) ?? (/^\$\s+\S/.test(text) ? { cmd: "sh", opts: {}, rest: text.replace(/^\$\s+/, "") } : undefined);
+    if (mention && bang && !["sessions", "ls", "list", "help"].includes(bang.cmd)) {
+      await bot.postMarkdown(ev.channel, dmOnly, ev.thread_ts ?? ev.ts);
+      log(`${ev.ts} mention command refused: !${bang.cmd}`);
+      return;
+    }
     if (bang) {
+      if (bang.cmd === "help" && mention) {
+        await bot.postMarkdown(ev.channel, helpText(MARKDOWN), ev.thread_ts ?? ev.ts);
+        return;
+      }
       if (["sessions", "ls", "list"].includes(bang.cmd)) {
         await bot.postMarkdown(ev.channel, sessionsText(listeners, MARKDOWN), ev.thread_ts ?? ev.ts);
         return;
@@ -249,6 +265,10 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
 
     const r = route(text, ev.thread_ts, live);
     const replyTs = ev.thread_ts ?? ev.ts;
+    if (r.kind === "deliver" && mention && isSlashCommand(r.body)) {
+      await bot.postMarkdown(ev.channel, dmOnly, replyTs);
+      return;
+    }
     if (r.kind === "deliver" && control && isSlashCommand(r.body)) {
       const w = { user: ev.user, channel: ev.channel, ts: ev.ts, threadTs: replyTs };
       void control.runSlash(w, r.to, r.body.trim()).catch((err) => log(`slash: ${(err as Error).message}`));

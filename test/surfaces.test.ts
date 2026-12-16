@@ -80,6 +80,22 @@ describe("@mention in a channel", () => {
     expect(loadConfig().dmChannels).toEqual({ U1: "D1" });
   });
 
+  test("commands and slash commands are refused in a channel; only tasks, sessions and help work there", async () => {
+    saveListener(listener("api"));
+    saveConfig({ ...loadConfig(), env: { REGION: "eu-secret-ish" } });
+    const control = { handle: async () => { throw new Error("must not run"); }, runSlash: async () => { throw new Error("must not run"); }, ensureAwake: async () => {}, startSession: async () => undefined };
+    const handle = createMessageHandler(slack, () => {}, control as never);
+    for (const t of ["<@UBOT> !env", "<@UBOT> $ cat ~/.ssh/id_rsa", "<@UBOT> !status", "<@UBOT> api: /context", "<@UBOT> status"]) {
+      await handle(mention("U1", t));
+    }
+    expect(slack.posts.map((p) => p.text).every((t) => t.includes("only in your DM") || t.includes("Listening"))).toBe(true);
+    expect(JSON.stringify(slack.posts)).not.toContain("eu-secret-ish");
+    expect(readFrom(0).events).toHaveLength(0);
+    slack.posts = [];
+    await handle(mention("U1", "<@UBOT> sessions"));
+    expect(slack.posts[0]?.text).toContain("api");
+  });
+
   test("only a leading mention of this bot counts", () => {
     expect(stripMention("<@UBOT> api: x", "UBOT")).toBe("api: x");
     expect(stripMention("<@UBOT|cc>, hi", "UBOT")).toBe("hi");
