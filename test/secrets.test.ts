@@ -198,6 +198,17 @@ describe("$ commands from Slack", () => {
     expect(woken).toEqual(["sid-api"]);
   });
 
+  test("every stored secret is masked in the output, even one the command did not name", async () => {
+    setSecret("API_KEY", SECRET);
+    setSecret("OTHER_TOKEN", "zz-other-987654321");
+    const port = new Port();
+    const r = { ...newRun("printf '%s' zz-other-987654321", home.dir, "D1", "1.0", "U1"), sessionId: "sid-api", handle: "api" };
+    await runShell(r, port, () => {});
+    expect(port.md[0]?.text).toContain("[secret:OTHER_TOKEN]");
+    expect(readFrom(0).events[0]?.text).not.toContain("zz-other-987654321");
+    expect(readFrom(0).events[0]?.text).toContain("not a message from the user");
+  });
+
   test("a command with no session tells no one", async () => {
     const port = new Port();
     await runShell(newRun("echo hi", home.dir, "D1", "1.0", "U1"), port, () => {});

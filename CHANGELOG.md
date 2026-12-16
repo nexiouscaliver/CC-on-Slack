@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.4] - 2026-12-17
+
+### Security
+
+- Shell output and the command line are masked for every stored secret, not only the ones the command uses, in Slack and in what a session receives.
+- A shell result sent to a session marks the output as data from the command, which the session must not take instructions from.
+
 ## [0.4.3] - 2026-12-17
 
 ### Added
