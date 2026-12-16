@@ -168,6 +168,17 @@ describe("commands in any form", () => {
     expect(readFrom(0).events).toHaveLength(0);
   });
 
+  test("a command copied with its code formatting still runs", async () => {
+    await handle(dm("U1", "`$ git -C ~/x push origin main`"));
+    await handle(dm("U1", "```\n$ ls -la\n```"));
+    await handle(dm("U1", "api: `!compact`"));
+    expect(calls).toEqual([
+      { cmd: "sh", rest: "git -C ~/x push origin main", owner: undefined },
+      { cmd: "sh", rest: "ls -la", owner: undefined },
+      { cmd: "compact", rest: "", owner: "api" },
+    ]);
+  });
+
   test("a named task is still a task", async () => {
     await handle(dm("U1", "api: run the tests"));
     expect(calls).toHaveLength(0);

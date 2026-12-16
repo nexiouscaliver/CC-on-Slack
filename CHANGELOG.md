@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-17
+
+### Fixed
+
+- A command copied from a Slack message keeps its code formatting (`` `$ git push` `` or a code block); it now runs as a command instead of reaching a session as text.
+
 ## [0.4.1] - 2026-12-17
 
 ### Fixed

@@ -146,7 +146,9 @@ export async function runDaemon(): Promise<void> {
 }
 
 /** `!cmd …`, or `$ command` / `$command` as a shell command (the same as `!sh command`). */
-export function asCommand(text: string): Bang | undefined {
+export function asCommand(raw: string): Bang | undefined {
+  // A command copied from a message arrives wrapped in its code formatting: `…` or ```…```.
+  const text = raw.replace(/^(`{1,3})(?:[a-z]+\n)?([\s\S]*?)\1$/, "$2").trim();
   const bang = parseBang(text);
   if (bang) return bang;
   const m = /^\$\s*(\S[\s\S]*)$/.exec(text);
