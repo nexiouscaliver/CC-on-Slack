@@ -56,4 +56,20 @@ describe("task lifecycle through the CLI", () => {
     expect(m.oauth_config.scopes.bot).toContain("commands");
     expect(m.oauth_config.scopes.bot).toContain("im:write");
   });
+
+  test("ask refuses bad questions before touching Slack", () => {
+    const r = Bun.spawnSync([BIN, "ask", "D1", "1.1"], { env: { ...process.env, ...env }, stdin: Buffer.from('{"questions":[]}') });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr.toString()).toContain("ask 1 to 5 questions");
+  });
+
+  test("a hook never fails the session, whatever it is given", () => {
+    for (const body of ["not json", "", '{"session_id":"nobody"}']) {
+      for (const ev of ["post-tool-use", "stop", "notification", "session-end", "unknown"]) {
+        const r = Bun.spawnSync([BIN, "hook", ev], { env: { ...process.env, ...env }, stdin: Buffer.from(body) });
+        expect(r.exitCode).toBe(0);
+        expect(r.stdout.toString()).toBe("");
+      }
+    }
+  });
 });

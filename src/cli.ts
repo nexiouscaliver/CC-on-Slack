@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { loadAsk, newAskId, questionBlocks, questionsFallback, saveAsk, validateSpec, type AskState } from "./ask.ts";
+import { finishProgress, onNotification, onPostToolUse, onSessionEnd, onStop, type HookInput, type HookPort } from "./hooks.ts";
 import { fileURLToPath } from "node:url";
 import { confirmPairing } from "./access.ts";
 import { loadConfig, saveConfig } from "./config.ts";
@@ -22,7 +24,7 @@ import { Slack } from "./slack.ts";
 import { slugify, resolveTitle } from "./titles.ts";
 import { runWatcher } from "./watch.ts";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const MANIFEST = fileURLToPath(new URL("../slack-app-manifest.yaml", import.meta.url));
 
 function die(msg: string, code = 1): never {
@@ -35,6 +37,13 @@ function sessionId(): string {
   if (!sid) die("CLAUDE_CODE_SESSION_ID is not set: run this from a Claude Code session", 3);
   return sid;
 }
+
+/** Used by hooks when no bot token is stored: Slack calls become no-ops. */
+const NO_SLACK: HookPort = {
+  postText: async () => "",
+  update: async () => {},
+  react: async () => {},
+};
 
 function out(value: unknown): void {
   process.stdout.write(typeof value === "string" ? `${value}\n` : `${JSON.stringify(value, null, 2)}\n`);
@@ -152,13 +161,14 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
   },
 
   /** Finish the current task: `done` (default), `failed`, or `waiting` (on the user; the task stays open). */
-  done: (args) => {
+  done: async (args) => {
     const outcome = (args[0] ?? "done") as Outcome;
     if (!["done", "failed", "waiting"].includes(outcome)) die("usage: cc-on-slack done [done|failed|waiting]", 2);
+    const before = loadListener(sessionId());
     const l = updateListener(sessionId(), (cur) => {
       const task = cur.current;
       if (outcome === "waiting") {
-        return task ? { ...cur, current: { ...task, note: "⏸ waiting on you" } } : cur;
+        return task ? { ...cur, current: { ...task, waiting: true, note: "⏸ waiting on you" } } : cur;
       }
       return {
         ...cur,
@@ -167,7 +177,108 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
         last: task ? { text: task.text, outcome, at: Date.now(), link: task.link } : cur.last,
       };
     });
+    if (before?.current?.progressTs && getToken("bot")) {
+      await finishProgress(before, before.current, outcome, botClient());
+    }
     out({ ok: !!l, outcome });
+  },
+
+  /**
+   * Ask clickable questions in a thread. Spec JSON on stdin:
+   * {"title"?, "questions":[{"question","header"?,"multiSelect"?,"options":[{"label","description"?,"recommended"?}]}]}
+   * Without --wait it returns at once and the answers arrive later through the watcher.
+   * With --wait <seconds> it blocks until answered and prints the answers.
+   */
+  ask: async (args) => {
+    const waitAt = args.indexOf("--wait");
+    const waitSec = waitAt >= 0 ? Number(args[waitAt + 1] ?? "300") : 0;
+    const positional = waitAt >= 0 ? args.filter((_, i) => i !== waitAt && i !== waitAt + 1) : args;
+    const [channel, threadTs] = positional;
+    if (!channel || !threadTs) die("usage: cc-on-slack ask <channel> <thread_ts> [--wait <seconds>]  (questions JSON on stdin)", 2);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await readStdin());
+    } catch {
+      die("stdin is not JSON", 2);
+    }
+    const v = validateSpec(raw);
+    if ("error" in v) die(`bad questions: ${v.error}`, 2);
+    const sid = sessionId();
+    const me = loadListener(sid);
+    const handle = me?.handle ?? "session";
+    const askId = newAskId();
+    const messageTs = await botClient().postBlocks(channel, questionBlocks(askId, v.spec, handle), questionsFallback(v.spec, handle), threadTs);
+    const state: AskState = {
+      askId,
+      sessionId: sid,
+      handle,
+      channel,
+      threadTs,
+      messageTs,
+      spec: v.spec,
+      createdAt: Date.now(),
+      status: "open",
+      waiterPid: waitSec > 0 ? process.pid : null,
+    };
+    saveAsk(state);
+    updateListener(sid, (cur) => (cur.current ? { ...cur, current: { ...cur.current, waiting: true, note: "⏸ waiting on your answer" } } : cur));
+    if (waitSec <= 0) {
+      out({ ok: true, askId, status: "asked", note: "the answers arrive as a watcher event with ask_id" });
+      return;
+    }
+    const deadline = Date.now() + waitSec * 1000;
+    while (Date.now() < deadline) {
+      const s = loadAsk(askId);
+      if (s?.status === "answered") {
+        out({ ok: true, askId, status: "answered", answers: s.answers });
+        return;
+      }
+      await Bun.sleep(1000);
+    }
+    // Hand over to the watcher; re-check once, in case the answer landed meanwhile.
+    const last = loadAsk(askId);
+    if (last) saveAsk({ ...last, waiterPid: null });
+    const final = loadAsk(askId);
+    if (final?.status === "answered") {
+      out({ ok: true, askId, status: "answered", answers: final.answers });
+      return;
+    }
+    out({ ok: true, askId, status: "pending", note: "not answered yet; the answers will arrive as a watcher event" });
+  },
+
+  /** Entry point for the plugin's hooks: `cc-on-slack hook <event>` with the hook JSON on stdin. */
+  hook: async (args) => {
+    let input: HookInput = {};
+    try {
+      input = JSON.parse((await readStdin()) || "{}") as HookInput;
+    } catch {
+      return; // never break the session over a hook
+    }
+    const port = getToken("bot") ? botClient() : NO_SLACK;
+    try {
+      switch (args[0]) {
+        case "post-tool-use":
+          await onPostToolUse(input, port);
+          break;
+        case "stop": {
+          const d = await onStop(input, port);
+          if (d.decision) out(d);
+          break;
+        }
+        case "notification":
+          await onNotification(input, port);
+          break;
+        case "session-end":
+          await onSessionEnd(input, port);
+          break;
+      }
+    } catch (err) {
+      try {
+        appendFileSync(paths.daemonLog, `${new Date().toISOString()} hook ${args[0]}: ${(err as Error).message}\n`);
+      } catch {
+        // nowhere to log
+      }
+    }
   },
 
   /** Say what the current task is doing now; shown by `/cc sessions`. */

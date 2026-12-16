@@ -42,6 +42,7 @@ export async function runWatcher(sessionId: string): Promise<never> {
           text: ev.text,
           ...(ev.link ? { link: ev.link } : {}),
           ...(ev.files?.length ? { files: ev.files } : {}),
+          ...(ev.askId ? { ask_id: ev.askId, answers: ev.answers } : {}),
         })}\n`,
       );
       delivered = Number(ev.ts);

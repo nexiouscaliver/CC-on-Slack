@@ -13,6 +13,8 @@ export interface SocketHandlers {
   onEvent(event: Record<string, unknown>, envelope: Envelope): void | Promise<void>;
   /** Answer a slash command; the result goes back inside the acknowledgement. */
   onSlashCommand?(payload: Record<string, unknown>): unknown | Promise<unknown>;
+  /** Button clicks and other interactions; acknowledged first, handled after. */
+  onInteractive?(payload: Record<string, unknown>): void | Promise<void>;
   log(line: string): void;
 }
 
@@ -85,6 +87,10 @@ export class SocketModeClient {
         } else if (env.type === "disconnect") {
           this.handlers.log(`socket: disconnect requested (${env.reason ?? "unknown"}), reconnecting`);
           ws.close();
+        } else if (env.type === "interactive" && env.payload && this.handlers.onInteractive) {
+          Promise.resolve(this.handlers.onInteractive(env.payload)).catch((err) =>
+            this.handlers.log(`interaction handler: ${(err as Error).message}`),
+          );
         } else if (env.type === "events_api" && env.payload?.event) {
           Promise.resolve(this.handlers.onEvent(env.payload.event, env)).catch((err) =>
             this.handlers.log(`event handler: ${(err as Error).message}`),

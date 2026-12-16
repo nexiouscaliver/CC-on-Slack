@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { decideAccess, isPersonDm, issuePairing, type SlackMessageEvent } from "./access.ts";
+import { pruneAsks } from "./ask.ts";
+import { createInteractionHandler, respondViaUrl } from "./interact.ts";
 import { handleSlash, helpText, MARKDOWN, sessionsText, statusText, type SlashPayload } from "./commands.ts";
 import { loadConfig, updateConfig } from "./config.ts";
 import { ensureDir, pidAlive } from "./fsutil.ts";
@@ -101,7 +103,12 @@ export async function runDaemon(): Promise<void> {
     }
     return r.response;
   };
-  const socket = new SocketModeClient(app, { onEvent, onSlashCommand, log });
+  const onInteractive = createInteractionHandler(
+    { update: (c, ts, text, blocks) => bot.update(c, ts, text, blocks), respond: respondViaUrl },
+    log,
+  );
+  pruneAsks();
+  const socket = new SocketModeClient(app, { onEvent, onSlashCommand, onInteractive, log });
 
   let lastLive = Date.now();
   const idle = setInterval(() => {

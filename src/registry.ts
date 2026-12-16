@@ -31,6 +31,16 @@ export interface CurrentTask {
   link?: string;
   since: number; // epoch ms
   note?: string; // set by `cc-on-slack progress`
+  /** Waiting on the user (a question or `done waiting`): the Stop hook lets the turn end. */
+  waiting?: boolean;
+  /** Tool calls so far and the latest few, kept by the PostToolUse hook. */
+  steps?: number;
+  recent?: string[];
+  /** The live progress message in the thread, edited in place. */
+  progressTs?: string;
+  progressAt?: number;
+  /** Set once the Stop hook has asked for a final report. */
+  reportAsked?: boolean;
 }
 
 export type Outcome = "done" | "failed" | "waiting";

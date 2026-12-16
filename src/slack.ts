@@ -61,6 +61,34 @@ export class Slack {
     return ts;
   }
 
+  /** Post Block Kit blocks; `text` is the notification fallback. Returns the message ts. */
+  async postBlocks(channel: string, blocks: unknown[], text: string, threadTs?: string): Promise<string> {
+    const r = await this.call<{ ts: string }>("chat.postMessage", {
+      channel,
+      blocks,
+      text,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+      unfurl_links: false,
+    });
+    return r.ts;
+  }
+
+  /** Post classic mrkdwn text (used for messages that are later edited in place). */
+  async postText(channel: string, text: string, threadTs?: string): Promise<string> {
+    const r = await this.call<{ ts: string }>("chat.postMessage", {
+      channel,
+      text,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+      unfurl_links: false,
+    });
+    return r.ts;
+  }
+
+  /** Edit a message the bot posted: new text, and blocks when given. */
+  async update(channel: string, ts: string, text: string, blocks?: unknown[]): Promise<void> {
+    await this.call("chat.update", { channel, ts, text, ...(blocks ? { blocks } : {}) });
+  }
+
   /** The bot's DM channel with a user (needs `im:write`). */
   async openDm(user: string): Promise<string> {
     const r = await this.call<{ channel: { id: string } }>("conversations.open", { users: user });

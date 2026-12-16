@@ -30,6 +30,9 @@ export const paths = {
   get daemonLog() {
     return join(stateDir(), "daemon.log");
   },
+  get asks() {
+    return join(stateDir(), "asks");
+  },
   get daemonState() {
     return join(stateDir(), "daemon.json");
   },
