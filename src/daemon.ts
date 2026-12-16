@@ -15,7 +15,7 @@ import { Slack, isFatal, messageLink } from "./slack.ts";
 import { SocketModeClient } from "./socket.ts";
 import { appendEvent } from "./spool.ts";
 import { ClaudeCli } from "./claude.ts";
-import { createControl, isSlashCommand, parseBang, type Control } from "./control.ts";
+import { createControl, isSlashCommand, parseBang, type Bang, type Control } from "./control.ts";
 import { pluginDirFor } from "./plugin.ts";
 import { createSurfaces, stripMention, type Surfaces } from "./surfaces.ts";
 import type { ExtraActions } from "./interact.ts";
@@ -145,6 +145,14 @@ export async function runDaemon(): Promise<void> {
   }
 }
 
+/** `!cmd …`, or `$ command` / `$command` as a shell command (the same as `!sh command`). */
+export function asCommand(text: string): Bang | undefined {
+  const bang = parseBang(text);
+  if (bang) return bang;
+  const m = /^\$\s*(\S[\s\S]*)$/.exec(text);
+  return m ? { cmd: "sh", opts: {}, rest: (m[1] as string).trim() } : undefined;
+}
+
 /** Secret and shell buttons first, then the App Home and shortcut surfaces. */
 export function combineExtras(base: ExtraActions, surfaces: Surfaces): ExtraActions {
   return {
@@ -240,9 +248,17 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
       return;
     }
 
-    const owner = ev.thread_ts ? live.find((l) => l.threads[ev.thread_ts as string] !== undefined) : undefined;
-    // `$ git push` is a shell command, the same as `!sh git push`.
-    const bang = parseBang(text) ?? (/^\$\s+\S/.test(text) ? { cmd: "sh", opts: {}, rest: text.replace(/^\$\s+/, "") } : undefined);
+    let owner = ev.thread_ts ? live.find((l) => l.threads[ev.thread_ts as string] !== undefined) : undefined;
+    // A command as the whole message, or after a session's name (`api: $ git status`,
+    // `api: !compact`): the name picks the session, and its folder for `$` commands.
+    let bang = asCommand(text);
+    if (!bang) {
+      const named = route(text, ev.thread_ts, live);
+      if (named.kind === "deliver" && named.body.trim() !== text) {
+        bang = asCommand(named.body.trim());
+        if (bang) owner = named.to;
+      }
+    }
     if (mention && bang && !["sessions", "ls", "list", "help"].includes(bang.cmd)) {
       await bot.postMarkdown(ev.channel, dmOnly, ev.thread_ts ?? ev.ts);
       log(`${ev.ts} mention command refused: !${bang.cmd}`);

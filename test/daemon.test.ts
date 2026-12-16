@@ -129,3 +129,48 @@ describe("message handler", () => {
     });
   });
 });
+
+describe("commands in any form", () => {
+  let home: ReturnType<typeof tempHome>;
+  let bot: FakeBot;
+  let calls: Array<{ cmd: string; rest: string; owner?: string }>;
+  let handle: ReturnType<typeof createMessageHandler>;
+  beforeEach(() => {
+    home = tempHome();
+    bot = new FakeBot();
+    calls = [];
+    const control = {
+      handle: async (b: { cmd: string; rest: string }, w: { owner?: { handle: string } }) => void calls.push({ cmd: b.cmd, rest: b.rest, owner: w.owner?.handle }),
+      runSlash: async () => {},
+      ensureAwake: async () => {},
+      startSession: async () => undefined,
+    };
+    handle = createMessageHandler(bot, () => {}, control as never);
+    saveConfig({ ...loadConfig(), botUserId: "UBOT", allowlist: ["U1"] });
+    saveListener(listener("api"));
+    saveListener(listener("web"));
+  });
+  afterEach(() => home.cleanup());
+
+  test("`$pwd` without a space is a shell command, and needs no session", async () => {
+    await handle(dm("U1", "$pwd"));
+    expect(calls).toEqual([{ cmd: "sh", rest: "pwd", owner: undefined }]);
+    expect(bot.posts).toHaveLength(0);
+  });
+
+  test("a session's name in front picks the session for `$` and `!` commands", async () => {
+    await handle(dm("U1", "api: $ git status"));
+    await handle(dm("U1", "w: !compact keep notes"));
+    expect(calls).toEqual([
+      { cmd: "sh", rest: "git status", owner: "api" },
+      { cmd: "compact", rest: "keep notes", owner: "web" },
+    ]);
+    expect(readFrom(0).events).toHaveLength(0);
+  });
+
+  test("a named task is still a task", async () => {
+    await handle(dm("U1", "api: run the tests"));
+    expect(calls).toHaveLength(0);
+    expect(readFrom(0).events[0]).toMatchObject({ to: "sid-api", text: "run the tests" });
+  });
+});
