@@ -37,6 +37,8 @@ export interface Listener {
 
 export interface CurrentTask {
   text: string;
+  /** What the user last wrote for this task (never a shell result or an answer): what Retry sends. */
+  request?: string;
   channel: string;
   ts: string;
   threadTs: string;

@@ -2,7 +2,7 @@ import { escapeMrkdwn } from "./approve.ts";
 import { loadConfig } from "./config.ts";
 import { roots, shortPath as shortPathOf, type Control } from "./control.ts";
 import { allListeners, isLive, type Listener } from "./registry.ts";
-import { fromSlack, messageLink } from "./slack.ts";
+import { fromSlack, messageLink, noPing } from "./slack.ts";
 import { appendEvent } from "./spool.ts";
 
 /**
@@ -43,7 +43,7 @@ function sessionOptions(live: Listener[], allowNew: boolean) {
 }
 
 function quote(text: string): string {
-  return `> ${text.replace(/\n/g, "\n> ")}`;
+  return `> ${noPing(text).replace(/\n/g, "\n> ")}`;
 }
 
 /** The modal for sending a Slack message to a session. */

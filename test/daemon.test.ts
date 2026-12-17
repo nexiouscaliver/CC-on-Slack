@@ -105,7 +105,17 @@ describe("message handler", () => {
         ["sess-b", "run the tests"],
         ["sess-b", "now fix the failures"],
       ]);
-      expect(bot.posts).toHaveLength(0);
+      expect(bot.posts).toHaveLength(1);
+      expect(bot.posts[0]?.text).toContain("To `beta`, the session you talked to last");
+    });
+
+    test("a session chosen in one channel is not sticky in another", async () => {
+      saveListener(listener("alpha", { sessionId: "sess-a" }));
+      saveListener(listener("beta", { sessionId: "sess-b" }));
+      await handle(dm("U1", "beta: run the tests"));
+      await handle(dm("U1", "and now?", { channel: "D2" }));
+      expect(readFrom(0).events).toHaveLength(1);
+      expect(bot.posts[0]?.text).toContain("Which session?");
     });
 
     test("`sessions` and `help` are answered by the daemon itself", async () => {

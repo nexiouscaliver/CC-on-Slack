@@ -21,7 +21,11 @@ const FATAL = new Set(["invalid_auth", "not_authed", "token_revoked", "account_i
  */
 export function fromSlack(text: string): string {
   return text
-    .replace(/<((?:https?|ftp):[^|>]+)(?:\|[^>]*)?>/g, "$1")
+    // An auto-linked word (`deploy.sh` arrives as <http://deploy.sh|deploy.sh>) stays the word;
+    // a link with other text keeps its address.
+    .replace(/<((?:https?|ftp):[^|>]+)(?:\|([^>]*))?>/g, (_m, url: string, label?: string) =>
+      label !== undefined && (url === label || url.replace(/^(?:https?|ftp):\/\//, "") === label) ? label : url,
+    )
     .replace(/<mailto:[^|>]+\|([^>]*)>/g, "$1")
     .replace(/<mailto:([^|>]+)>/g, "$1")
     .replace(/<#[A-Z0-9]+\|([^>]*)>/g, "#$1")
@@ -39,6 +43,15 @@ export function isSlackFileUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Text the bot echoes back (a quoted task, a checklist item) must not ping anyone:
+ * a zero-width space after `<` stops `<!channel>`, `<!here>` and `<@U…>` from being
+ * read as mentions, and leaves the text looking the same.
+ */
+export function noPing(text: string): string {
+  return text.replace(/<(?=[!@#])/g, "<\u200b");
 }
 
 export function isFatal(err: unknown): boolean {
@@ -92,9 +105,21 @@ export class Slack {
       if ((res.headers.get("content-type") ?? "").startsWith("text/html")) throw new SlackError("download", "missing_scope_files_read");
       const declared = Number(res.headers.get("content-length") ?? "0");
       if (declared > maxBytes) throw new SlackError("download", "too_big");
-      const body = Buffer.from(await res.arrayBuffer());
-      if (body.length > maxBytes) throw new SlackError("download", "too_big");
-      return body;
+      // Read as a stream and stop past the limit, so a body without a length cannot fill memory.
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      const reader = res.body?.getReader();
+      while (reader) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new SlackError("download", "too_big");
+        }
+        chunks.push(value);
+      }
+      return Buffer.concat(chunks);
     }
     throw new SlackError("download", "too_many_redirects");
   }

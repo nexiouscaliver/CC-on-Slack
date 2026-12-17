@@ -64,6 +64,11 @@ describe("saveAttachments", () => {
     ]);
   });
 
+  test("an odd message ts never becomes a folder outside files/", async () => {
+    const saved = await saveAttachments([{ id: "F1", name: "a.txt", url_private_download: "https://files.slack.com/a" }], "..", async () => Buffer.from("x"));
+    expect(saved[0]?.path).toBe(join(paths.files, "unknown", "a.txt"));
+  });
+
   test("two files with the same name do not overwrite each other", async () => {
     const saved = await saveAttachments(
       [

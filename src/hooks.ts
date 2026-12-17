@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { escapeMrkdwn } from "./approve.ts";
 import { cardBlocks } from "./card.ts";
 import { loadListener, removeListener, updateListener, type ChecklistItem, type CurrentTask, type Listener, type Outcome } from "./registry.ts";
 
@@ -125,8 +126,13 @@ export function applyChecklist(list: ChecklistItem[] | undefined, tool: string, 
 
 /** The checklist as lines: everything when it is short, otherwise the done items folded into one line. */
 export function checklistLines(list: ChecklistItem[] = []): string[] {
+  // The model writes these, so they are escaped: no mentions, no disguised links.
   const line = (t: ChecklistItem) =>
-    t.status === "completed" ? `✅ ~${t.text}~` : t.status === "in_progress" ? `▶️ *${t.active ?? t.text}*` : `▫️ ${t.text}`;
+    t.status === "completed"
+      ? `✅ ~${escapeMrkdwn(t.text)}~`
+      : t.status === "in_progress"
+        ? `▶️ *${escapeMrkdwn(t.active ?? t.text)}*`
+        : `▫️ ${escapeMrkdwn(t.text)}`;
   if (list.length <= CHECKLIST_SHOWN) return list.map(line);
   const done = list.filter((t) => t.status === "completed");
   const open = list.filter((t) => t.status !== "completed");
@@ -139,7 +145,7 @@ export function checklistLines(list: ChecklistItem[] = []): string[] {
 export function progressText(l: Listener, task: CurrentTask, now = Date.now(), finished?: Outcome): string {
   const head = finished ? FINISHED[finished] : "🔵 *Working*";
   const lines = [`${head} · \`${l.handle}\` · ${minutes(now - task.since)} · ${task.steps ?? 0} step${task.steps === 1 ? "" : "s"}`];
-  if (task.note && !finished) lines.push(`_${clip(task.note, 120)}_`);
+  if (task.note && !finished) lines.push(`_${escapeMrkdwn(clip(task.note, 120))}_`);
   if (task.checklist?.length) lines.push(...checklistLines(task.checklist));
   if (task.recent?.length && !finished) lines.push(`Latest: ${task.recent.join(" → ")}`);
   return lines.join("\n");

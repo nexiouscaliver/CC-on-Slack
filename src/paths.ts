@@ -36,6 +36,10 @@ export const paths = {
   get daemonState() {
     return join(stateDir(), "daemon.json");
   },
+  /** Tasks behind task cards' Retry buttons, by random id. */
+  get cards() {
+    return join(stateDir(), "cards");
+  },
   /** Attachments sent to sessions, one folder per Slack message. */
   get files() {
     return join(stateDir(), "files");

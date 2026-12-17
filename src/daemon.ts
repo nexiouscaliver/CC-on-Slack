@@ -19,7 +19,7 @@ import { ClaudeCli } from "./claude.ts";
 import { createControl, isSlashCommand, parseBang, type Bang, type Control } from "./control.ts";
 import { pluginDirFor } from "./plugin.ts";
 import { shellHooks } from "./shell.ts";
-import { createCardActions, type CardActions } from "./card.ts";
+import { createCardActions, pruneCards, type CardActions } from "./card.ts";
 import { createSurfaces, stripMention, type Surfaces } from "./surfaces.ts";
 import type { ExtraActions } from "./interact.ts";
 
@@ -131,6 +131,7 @@ export async function runDaemon(): Promise<void> {
   );
   pruneAsks();
   pruneFiles();
+  pruneCards();
   const socket = new SocketModeClient(app, { onEvent, onSlashCommand, onInteractive, log });
 
   let lastLive = Date.now();
@@ -292,7 +293,9 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
       }
     }
 
-    const r = route(text, ev.thread_ts, live, Date.now(), cfg.lastTalked?.[ev.user]);
+    // Sticky routing is per user and per channel: a choice made in the DM never carries into a channel.
+    const stickyKey = `${ev.user}:${ev.channel}`;
+    const r = route(text, ev.thread_ts, live, Date.now(), cfg.lastTalked?.[stickyKey]);
     const replyTs = ev.thread_ts ?? ev.ts;
     if (r.kind === "deliver" && mention && isSlashCommand(r.body)) {
       await bot.postMarkdown(ev.channel, dmOnly, replyTs);
@@ -318,9 +321,13 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
         link: messageLink(cfg.team?.url, ev.channel, ev.ts),
         files: saved ?? ev.files?.map((f) => ({ id: f.id, name: f.name })),
       });
-      const user = ev.user;
       const to = r.to.sessionId;
-      updateConfig((c) => ({ ...c, lastTalked: { ...c.lastTalked, [user]: { sessionId: to, at: Date.now() } } }));
+      updateConfig((c) => ({ ...c, lastTalked: { ...c.lastTalked, [stickyKey]: { sessionId: to, at: Date.now() } } }));
+      if (r.sticky) {
+        await bot
+          .postMarkdown(ev.channel, `↪️ To \`${r.to.handle}\`, the session you talked to last. Start with a name to pick another.`, replyTs)
+          .catch((err) => log(`sticky note: ${(err as Error).message}`));
+      }
       await bot.react(ev.channel, ev.ts, "eyes").catch((err) => log(`react: ${(err as Error).message}`));
       log(`${ev.ts} -> ${r.to.handle}${r.sticky ? " (last talked to)" : ""}`);
       if (control) await control.ensureAwake(r.to).catch((err) => log(`wake ${r.to.handle}: ${(err as Error).message}`));

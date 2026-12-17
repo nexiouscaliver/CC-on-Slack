@@ -50,7 +50,7 @@ export function safeName(name: string | undefined, fallback: string): string {
 }
 
 function folderFor(ts: string): string {
-  return join(paths.files, ts.replace(/[^0-9.]/g, "") || "unknown");
+  return join(paths.files, /^\d+\.\d+$/.test(ts) ? ts : "unknown");
 }
 
 /** Download a message's attachments. Never throws: a file that fails carries its reason. */

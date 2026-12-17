@@ -5,7 +5,7 @@ import { loadListener, saveListener, type ChecklistItem } from "../src/registry.
 import { readFrom } from "../src/spool.ts";
 import { listener, tempHome } from "./helpers.ts";
 
-const task = { text: "run the tests", channel: "D1", ts: "100.1", threadTs: "100.1", since: 0 };
+const task = { text: "run the tests", request: "run the tests", channel: "D1", ts: "100.1", threadTs: "100.1", since: 0 };
 
 describe("applyChecklist", () => {
   test("TodoWrite replaces the whole list", () => {
@@ -123,6 +123,20 @@ describe("the task card", () => {
     expect(port.cards[0]?.threadTs).toBe("100.1");
   });
 
+  test("in a channel there is no Show diff; without text the user wrote there is no Retry", async () => {
+    const inChannel = { ...task, channel: "C9", progressTs: "90.0" };
+    await finishProgress(listener("api"), inChannel, "done", port);
+    expect(actionIds(port.updates[0]?.blocks)).toEqual(["card_continue", "card_retry"]);
+    const shellOnly = { ...task, request: undefined, progressTs: "90.0" };
+    await finishProgress(listener("api"), shellOnly, "done", port);
+    expect(actionIds(port.updates[1]?.blocks)).toEqual(["card_continue", "card_diff"]);
+  });
+
+  test("checklist text from the model cannot ping or hide a link", () => {
+    const lines = checklistLines([{ text: "<!channel> see <https://x.io|CI>", status: "pending" }]);
+    expect(lines[0]).toBe("▫️ &lt;!channel&gt; see &lt;https://x.io|CI&gt;");
+  });
+
   test("waiting, or a closed session, gets no buttons", async () => {
     const t = { ...task, progressTs: "90.0" };
     const l = listener("api", { current: t });
@@ -210,6 +224,29 @@ describe("card buttons", () => {
     // The temp folder is not a git repository, so git reports that and exits non-zero.
     expect(port.posts.at(-1)?.text).toContain("Exit");
     expect(port.posts.at(-1)?.threadTs).toBe("100.1");
+  });
+
+  test("the Retry button holds an id, not the task, and a forged or old id sends nothing", async () => {
+    const blocks = cardBlocks("done", listener("api"), { ...task, request: "x".repeat(5000) });
+    const v = JSON.parse(value(blocks, "card_retry")) as Record<string, string>;
+    expect(v.r).toMatch(/^[0-9a-f]{16}$/);
+    expect(JSON.stringify(v).length).toBeLessThan(200);
+    await actions.onAction({ action_id: "card_retry", value: JSON.stringify({ ...v, r: "../../config" }) }, { user });
+    await actions.onAction({ action_id: "card_retry", value: JSON.stringify({ ...v, r: "0123456789abcdef" }) }, { user });
+    expect(readFrom(0).events).toHaveLength(0);
+    expect(port.posts.at(-1)?.text).toContain("too old to retry");
+  });
+
+  test("Show diff never posts outside a DM, even from a forged value", async () => {
+    const forged = JSON.stringify({ s: "sid-api", c: "C9", t: "100.1", d: home.dir });
+    await actions.onAction({ action_id: "card_diff", value: forged }, { user });
+    expect(port.posts).toHaveLength(0);
+  });
+
+  test("a quoted task cannot ping the channel", async () => {
+    const blocks = cardBlocks("done", listener("api"), { ...task, request: "<!channel> hi" });
+    await actions.onAction({ action_id: "card_retry", value: value(blocks, "card_retry") }, { user });
+    expect(port.posts[0]?.text).toContain("<\u200b!channel>");
   });
 
   test("other buttons are not the card's", async () => {

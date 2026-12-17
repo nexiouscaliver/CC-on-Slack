@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fromSlack } from "../src/slack.ts";
+import { fromSlack, noPing } from "../src/slack.ts";
 
 describe("fromSlack", () => {
   test("decodes the three entities, `&amp;` last", () => {
@@ -13,6 +13,17 @@ describe("fromSlack", () => {
     expect(fromSlack("mail <mailto:a@b.co|a@b.co>")).toBe("mail a@b.co");
     expect(fromSlack("in <#C123ABC|general>")).toBe("in #general");
     expect(fromSlack("<!here> look")).toBe("@here look");
+  });
+
+  test("an auto-linked word stays the word the user typed", () => {
+    expect(fromSlack("$ bash <http://deploy.sh|deploy.sh>")).toBe("$ bash deploy.sh");
+    expect(fromSlack("$ curl <http://example.com|example.com>")).toBe("$ curl example.com");
+    expect(fromSlack("<https://x.io/a|https://x.io/a>")).toBe("https://x.io/a");
+  });
+
+  test("noPing keeps text readable but stops mentions", () => {
+    expect(noPing("hi <!here> and <@U1>")).toBe("hi <\u200b!here> and <\u200b@U1>");
+    expect(noPing("a < b")).toBe("a < b");
   });
 
   test("keeps user mentions and plain text", () => {

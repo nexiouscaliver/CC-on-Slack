@@ -26,7 +26,7 @@ export interface Config {
   botUserId?: string;
   /** Each paired user's DM channel with the bot, so `/cc send` can post there. */
   dmChannels?: Record<string, string>;
-  /** Per Slack user: the session their last delivered message went to, for sticky routing. */
+  /** Per Slack user and channel (`U…:C…`): the session their last delivered message went to, for sticky routing. */
   lastTalked?: Record<string, { sessionId: string; at: number }>;
   /** Folders a session started from Slack may run in (and below). Default: the home folder. */
   roots: string[];

@@ -51,6 +51,17 @@ describe("watch (integration)", () => {
     expect(loadListener("sess-b")?.current).toMatchObject({ text: "for beta" });
   }, 10_000);
 
+  test("Retry keeps what the user wrote, not a shell result or an answer that came after it", async () => {
+    saveListener(listener("alpha", { sessionId: "sess-a" }));
+    const w = watcher(home.dir, "sess-a");
+    await Bun.sleep(800);
+    appendEvent({ to: "sess-a", handle: "alpha", channel: "D1", ts: "30.1", threadTs: "30.1", text: "deploy the docs" });
+    appendEvent({ kind: "shell", to: "sess-a", handle: "alpha", channel: "D1", ts: "30.2", threadTs: "30.1", text: "[shell result] …" });
+    appendEvent({ to: "sess-a", handle: "alpha", channel: "D1", ts: "30.3", threadTs: "30.1", text: "Answers …", askId: "q1", answers: [] });
+    await collect(w, 2500);
+    expect(loadListener("sess-a")?.current).toMatchObject({ text: "Answers …", request: "deploy the docs" });
+  }, 10_000);
+
   test("a second watcher for the same session stays quiet", async () => {
     saveListener(listener("alpha", { sessionId: "sess-a" }));
     const first = watcher(home.dir, "sess-a");

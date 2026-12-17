@@ -46,7 +46,9 @@ export async function runWatcher(sessionId: string): Promise<never> {
         })}\n`,
       );
       delivered = Number(ev.ts);
-      current = { text: ev.text, channel: ev.channel, ts: ev.ts, threadTs: ev.threadTs, link: ev.link, since: Date.now() };
+      const fromUser = !ev.askId && ev.kind !== "shell";
+      const request = fromUser ? ev.text : current?.threadTs === ev.threadTs ? current?.request : undefined;
+      current = { text: ev.text, channel: ev.channel, ts: ev.ts, threadTs: ev.threadTs, link: ev.link, since: Date.now(), ...(request ? { request } : {}) };
     }
 
     const now = Date.now();

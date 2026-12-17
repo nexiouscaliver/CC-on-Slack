@@ -56,7 +56,7 @@ export function helpText(f: Fmt, slash = "/cc"): string {
     "",
     f.b("💬 Talk to a session"),
     "• `api: fix the failing test`: send a task. Any unique start of the name works.",
-    "• No name: goes to the only session listening, or with several to the one you talked to in the last 30 min (otherwise the bot asks which).",
+    "• No name: goes to the only session listening, or with several to the one you talked to here in the last 30 min (otherwise the bot asks which).",
     "• Reply in a thread to continue with the session that answered there.",
     "",
     f.b("🚀 Start and steer sessions"),

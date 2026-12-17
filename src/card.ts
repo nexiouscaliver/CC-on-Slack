@@ -1,28 +1,63 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { loadConfig } from "./config.ts";
+import { readJson, writeJson } from "./fsutil.ts";
+import { paths } from "./paths.ts";
 import { allListeners, isLive, type CurrentTask, type Listener } from "./registry.ts";
 import { newRun, runShell, type ShellPort } from "./shell.ts";
-import { messageLink } from "./slack.ts";
+import { messageLink, noPing } from "./slack.ts";
 import { appendEvent } from "./spool.ts";
 
 /**
  * The task card: the progress message once a task has ended, with three buttons.
  * - Continue: a form for a follow-up, sent to the same session in the same thread.
- * - Retry: the original task again, same session, same thread.
+ * - Retry: what the user last wrote for the task, again, same session, same thread.
+ *   Only text the user wrote: never a shell result or an answer. It is kept on this
+ *   computer under a random id, not in the button.
  * - Show diff: `git status` and `git diff HEAD` in the session's folder, posted in the
- *   thread like a shell result (secrets masked, long output attached as a file).
+ *   thread like a shell result (secrets masked, long output attached as a file). Only
+ *   on cards in a DM: like `$` commands, its output never goes to a channel.
  * Clicks only reach here from paired users: the interaction handler checks first.
  */
 
-/** Slack caps a button's value at 2000 characters; the JSON around the task needs some. */
-const RETRY_TEXT_MAX = 1500;
-const DIFF_COMMAND = "git status --short && echo && git --no-pager diff HEAD --stat && echo && git --no-pager diff HEAD";
+const CARD_KEEP_MS = 7 * 24 * 60 * 60_000;
+// No fsmonitor hook, external diff tool or textconv filter from the repo's config runs on a click.
+const GIT = "git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-pager";
+const DIFF_COMMAND = `${GIT} status --short && echo && ${GIT} diff --no-ext-diff --no-textconv HEAD --stat && echo && ${GIT} diff --no-ext-diff --no-textconv HEAD`;
 
 interface CardRef {
   s: string; // session id
   c: string; // channel
   t: string; // thread ts
   d?: string; // the session's folder, for Show diff
-  x?: string; // the task, for Retry
+  r?: string; // id of the stored task, for Retry
+}
+
+const isDm = (channel: string) => channel.startsWith("D");
+
+function saveRetry(text: string): string {
+  const id = randomBytes(8).toString("hex");
+  writeJson(join(paths.cards, `${id}.json`), { text, at: Date.now() });
+  return id;
+}
+
+function loadRetry(id: string): string | undefined {
+  if (!/^[0-9a-f]{16}$/.test(id)) return undefined;
+  return readJson<{ text?: string }>(join(paths.cards, `${id}.json`))?.text;
+}
+
+/** Remove stored Retry tasks older than a week. */
+export function pruneCards(now = Date.now()): void {
+  if (!existsSync(paths.cards)) return;
+  for (const f of readdirSync(paths.cards)) {
+    const path = join(paths.cards, f);
+    try {
+      if (now - statSync(path).mtimeMs > CARD_KEEP_MS) rmSync(path, { force: true });
+    } catch {
+      // gone already
+    }
+  }
 }
 
 export function cardBlocks(text: string, l: Listener, task: CurrentTask): unknown[] {
@@ -40,8 +75,8 @@ export function cardBlocks(text: string, l: Listener, task: CurrentTask): unknow
       block_id: "card",
       elements: [
         button("↪️ Continue", "card_continue", ref),
-        button("🔁 Retry", "card_retry", { ...ref, x: task.text.slice(0, RETRY_TEXT_MAX) }),
-        button("📄 Show diff", "card_diff", { ...ref, d: l.cwd }),
+        ...(task.request ? [button("🔁 Retry", "card_retry", { ...ref, r: saveRetry(task.request) })] : []),
+        ...(isDm(task.channel) ? [button("📄 Show diff", "card_diff", { ...ref, d: l.cwd })] : []),
       ],
     },
   ];
@@ -57,7 +92,7 @@ function parseRef(raw?: string): CardRef | undefined {
 }
 
 function quote(text: string): string {
-  return text
+  return noPing(text)
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n");
@@ -113,9 +148,15 @@ export function createCardActions(port: CardPort, wake: (l: Listener) => Promise
       if (action.action_id === "card_continue" && p.trigger_id) {
         const handle = allListeners().find((l) => l.sessionId === ref.s)?.handle ?? "the session";
         await port.openView(p.trigger_id, continueModal(ref, handle));
-      } else if (action.action_id === "card_retry" && ref.x) {
-        await sendInThread(ref, ref.x, "🔁 **Retry for**");
+      } else if (action.action_id === "card_retry" && ref.r) {
+        const text = loadRetry(ref.r);
+        if (text) await sendInThread(ref, text, "🔁 **Retry for**");
+        else await port.postMarkdown(ref.c, "⚠️ This card is too old to retry (tasks are kept for a week). Send the task again.", ref.t);
       } else if (action.action_id === "card_diff" && ref.d && p.user) {
+        if (!isDm(ref.c)) {
+          log(`card_diff refused outside a DM: ${ref.c}`);
+          return true;
+        }
         const r = newRun(DIFF_COMMAND, ref.d, ref.c, ref.t, p.user.id);
         await runShell(r, port, log);
       }
