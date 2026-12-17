@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.2] - 2026-12-17
+
+### Fixed
+
+- A listening session that is busy with work typed in its terminal showed as **Idle** in App Home, `/cc sessions` and `!status`, because only Slack tasks counted. A new `UserPromptSubmit` hook and the tool hook now mark it **Working in the terminal** until its turn ends, and **Needs you in the terminal** while a permission prompt is open. A busy signal with nothing new for 20 minutes counts as idle.
+
 ## [0.5.1] - 2026-12-17
 
 ### Security
