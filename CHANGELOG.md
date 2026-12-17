@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] - 2026-12-17
+
+### Security
+
+- **Show diff** no longer runs a clean or smudge filter from the repository's `.gitattributes` and config: git reads attributes from an empty tree for it. It needs git 2.40 or later; an older git makes Show diff fail rather than run anything.
+
 ## [0.5.0] - 2026-12-17
 
 ### Added
