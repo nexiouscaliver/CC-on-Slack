@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-17
+
+### Added
+
+- **A live checklist.** The progress message shows the session's todo list (from its todo and task tools) and updates as soon as an item changes.
+- **A task card.** When a task is done or failed, its progress message becomes a card with **Continue** (a form for a follow-up), **Retry** (what you last wrote for the task, again) and, in your DM only, **Show diff** (`git status` and `git diff HEAD` from the session's folder, with the repo's git hooks and diff helpers turned off). Continue and Retry go to the same session, in the same thread.
+- **Sticky routing.** With several sessions listening, a message with no name goes to the session you talked to last in the same channel, for 30 minutes, and the bot says which one got it; after that it asks which, as before.
+- **Files you attach reach the session.** The daemon downloads them (up to 10 files of 25 MB each per message) and tells the session where they are; they are removed after a week. Sessions send files back with `cc-on-slack upload`.
+
+### Fixed
+
+- Text from Slack is decoded before anything reads it, so `$ a && b > out.txt` runs as typed (Slack sends `&`, `<` and `>` as `&amp;`, `&lt;`, `&gt;`) and a pasted link is the bare address.
+- Shell results reach a session with readable markers, unique to each run; the old `<<<OUTPUT` arrived as `&lt;&lt;&lt;OUTPUT`.
+
+### Security
+
+- Text the bot echoes (a quoted task) and checklist items the session writes cannot ping a channel or show a disguised link.
+- Attachments are only downloaded from Slack's own addresses, with the bot token never sent elsewhere, and a download stops at the size limit as it reads.
+
+### Upgrading
+
+The app needs one new scope, `files:read`, for attachments. Run `cc-on-slack manifest --json`, paste it into your app's **App Manifest** (JSON tab), save, and reinstall the app. Everything else works without it.
+
 ## [0.4.4] - 2026-12-17
 
 ### Security

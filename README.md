@@ -34,14 +34,16 @@ session "api":     ✅ Fixed in src/billing/webhooks.py, tests green.
 - **Wakes only the right session.** Run several sessions at once; a message goes to exactly one of them, chosen by name *before* any model sees it. The others never hear about it.
 - **Zero cost while idle.** Slack pushes messages over Socket Mode. Nothing polls Slack and no session spends tokens waiting.
 - **Names you don't have to type out.** A session is named after its title (or a name you choose). Any unique beginning of the name works: `api:` for `api-migration-tests`. With one session listening you can skip the name.
-- **Threads are conversations.** Reply in a thread and it goes back to the session that answered there.
+- **Threads are conversations.** Reply in a thread and it goes back to the session that answered there. A new message with no name goes to the session you talked to last in that channel, and the bot says which.
 - **Start sessions from Slack.** `!new fix the flaky test dir=api model=sonnet` starts a real Claude Code session on your computer, in a folder you allowed. Change its model or folder, `/compact` it, check its context or stop it, all from the thread. Plugins and skills work as usual, so `/regenloop:regenloop-run …` works from Slack too.
 - **Approve from your phone.** Permission prompts arrive as cards with the exact command or change and **Allow / Always allow / Deny** buttons.
 - **Secrets the model never sees.** `!secret set API_KEY` opens a private form; sessions write `$API_KEY` in a command and the value is injected only into that command and masked in its output.
 - **Shell commands without a model.** `$ git push` runs on your computer after you confirm it, and the output comes back in the thread.
 - **Everywhere in Slack.** `@CC on Slack api: …` in a channel, **Send to a session** on any message's ⋯ menu, and an App Home tab with every session and its controls.
 - **Clickable questions.** A session can ask you to choose, like Claude Code's own questions: radio buttons or checkboxes, recommended options pre-selected, one **Submit**.
-- **Updates you can count on.** Plugin hooks keep a live progress message in the thread, announce permission prompts, and make sure every task ends with a report, whatever the model decides.
+- **Updates you can count on.** Plugin hooks keep a live progress message in the thread, with the session's todo list as a checklist, announce permission prompts, and make sure every task ends with a report, whatever the model decides.
+- **Act on the result.** A finished task ends in a card with **Continue**, **Retry** and **Show diff** buttons.
+- **Files both ways.** Attach a log or a screenshot and the session gets it on disk; sessions send files back to the thread.
 - **Locked to you.** The first person to DM the bot gets a pairing code that only someone at your terminal can confirm. After that, everyone else is ignored.
 - **Works on free and paid Slack.** You create your own small Slack app from the bundled manifest, so nothing goes through a third-party server and Slack's limits on unlisted apps don't apply.
 - **No dependencies.** TypeScript on [Bun](https://bun.sh), using only Slack's Web API and Socket Mode.
