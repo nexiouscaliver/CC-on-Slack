@@ -22,8 +22,14 @@ import { appendEvent } from "./spool.ts";
  */
 
 const CARD_KEEP_MS = 7 * 24 * 60 * 60_000;
-// No fsmonitor hook, external diff tool or textconv filter from the repo's config runs on a click.
-const GIT = "git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-pager";
+/**
+ * Nothing from the repo's own config runs on a click: no fsmonitor hook, external diff
+ * tool or textconv, and no clean/smudge filter (git reads attributes from the empty
+ * tree instead of .gitattributes, so no filter applies). Needs git 2.40+; an older git
+ * rejects --attr-source and the diff fails instead of running anything.
+ */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const GIT = `GIT_ATTR_NOSYSTEM=1 git --no-pager --no-optional-locks --attr-source=${EMPTY_TREE} -c core.attributesFile=/dev/null -c core.fsmonitor=false -c core.hooksPath=/dev/null`;
 const DIFF_COMMAND = `${GIT} status --short && echo && ${GIT} diff --no-ext-diff --no-textconv HEAD --stat && echo && ${GIT} diff --no-ext-diff --no-textconv HEAD`;
 
 interface CardRef {

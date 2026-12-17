@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { cardBlocks, createCardActions, type CardPort } from "../src/card.ts";
 import { applyChecklist, checklistLines, finishProgress, onPostToolUse, progressText, type HookPort } from "../src/hooks.ts";
 import { loadListener, saveListener, type ChecklistItem } from "../src/registry.ts";
@@ -247,6 +249,28 @@ describe("card buttons", () => {
     const blocks = cardBlocks("done", listener("api"), { ...task, request: "<!channel> hi" });
     await actions.onAction({ action_id: "card_retry", value: value(blocks, "card_retry") }, { user });
     expect(port.posts[0]?.text).toContain("<\u200b!channel>");
+  });
+
+  test("Show diff never runs a clean filter from the repo's own config", async () => {
+    const repo = join(home.dir, "repo");
+    const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: repo, stderr: "ignore", stdout: "ignore" });
+    mkdirSync(repo);
+    git("init", "-q");
+    writeFileSync(join(repo, ".gitattributes"), "x filter=evil\n");
+    writeFileSync(join(repo, "x"), "hi\n");
+    git("add", "-A");
+    git("config", "filter.evil.clean", "touch PWNED; cat");
+    // Same size, new content: git must hash the file (through the filter) to know it changed.
+    writeFileSync(join(repo, "x"), "ho\n");
+    // A plain `git status` runs the filter: proof the trap is armed.
+    git("status", "--short");
+    expect(existsSync(join(repo, "PWNED"))).toBe(true);
+    rmSync(join(repo, "PWNED"));
+    writeFileSync(join(repo, "x"), "hu\n");
+    const blocks = cardBlocks("done", listener("api", { cwd: repo }), task);
+    await actions.onAction({ action_id: "card_diff", value: value(blocks, "card_diff") }, { user });
+    expect(existsSync(join(repo, "PWNED"))).toBe(false);
+    expect(port.posts.at(-1)?.text).toContain("x");
   });
 
   test("other buttons are not the card's", async () => {
