@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { loadConfig, updateConfig, type Config } from "./config.ts";
 import { allListeners, isLive, removeListener, type Listener } from "./registry.ts";
 import { appendEvent } from "./spool.ts";
-import { messageLink } from "./slack.ts";
+import { fromSlack, messageLink } from "./slack.ts";
 import { slugify } from "./titles.ts";
 
 /**
@@ -189,7 +189,7 @@ export function handleSlash(p: SlashPayload, port: SlashPort, log: (line: string
     );
   }
 
-  const raw = (p.text ?? "").trim();
+  const raw = fromSlack(p.text ?? "").trim();
   const [first = "", ...rest] = raw.split(/\s+/);
   const sub = first.toLowerCase();
   const listeners = allListeners();

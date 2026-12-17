@@ -11,7 +11,7 @@ import { paths, stateDir } from "./paths.ts";
 import { allListeners, isLive, type Listener } from "./registry.ts";
 import { route } from "./router.ts";
 import { getToken } from "./secrets.ts";
-import { Slack, isFatal, messageLink } from "./slack.ts";
+import { Slack, fromSlack, isFatal, messageLink } from "./slack.ts";
 import { SocketModeClient } from "./socket.ts";
 import { appendEvent } from "./spool.ts";
 import { ClaudeCli } from "./claude.ts";
@@ -231,7 +231,7 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
       updateConfig((c) => ({ ...c, dmChannels: { ...c.dmChannels, [user]: ev.channel } }));
     }
 
-    const text = (mention ? (stripMention(ev.text ?? "", cfg.botUserId) ?? "") : (ev.text ?? "")).trim();
+    const text = fromSlack(mention ? (stripMention(ev.text ?? "", cfg.botUserId) ?? "") : (ev.text ?? "")).trim();
     const listeners = allListeners();
     const live = listeners.filter((l) => isLive(l));
     const word = text.toLowerCase();

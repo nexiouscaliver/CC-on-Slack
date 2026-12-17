@@ -6,7 +6,7 @@ import { createControl, parseBang } from "../src/control.ts";
 import { ClaudeCli } from "../src/claude.ts";
 import { createGrant, redeemGrant, rewriteForSecrets, sessionContext, shellQuote, unwrapExec } from "../src/secretsHook.ts";
 import { toolSummary } from "../src/approve.ts";
-import { loadRun, newRun, runShell, saveRun, shellHooks } from "../src/shell.ts";
+import { OUTPUT_END, OUTPUT_START, loadRun, newRun, runShell, saveRun, shellHooks } from "../src/shell.ts";
 import { readFrom } from "../src/spool.ts";
 import { createExtraActions, createInteractionHandler } from "../src/interact.ts";
 import { deleteSecret, getSecret, Masker, maskForms, referencedSecrets, setSecret } from "../src/vault.ts";
@@ -195,6 +195,8 @@ describe("$ commands from Slack", () => {
     expect(ev?.text).toContain("$ echo pushed; exit 1");
     expect(ev?.text).toContain("exit 1");
     expect(ev?.text).toContain("pushed");
+    expect(ev?.text).toContain(`${OUTPUT_START}\npushed\n${OUTPUT_END}`);
+    expect(ev?.text).not.toMatch(/[<>]/);
     expect(woken).toEqual(["sid-api"]);
   });
 

@@ -158,6 +158,15 @@ describe("commands in any form", () => {
     expect(bot.posts).toHaveLength(0);
   });
 
+  test("Slack's escaping is undone before a command runs", async () => {
+    await handle(dm("U1", "$ echo a &amp;&amp; echo b &gt; out.txt &lt; in.txt"));
+    await handle(dm("U1", "api: $ git clone <https://github.com/x/y.git>"));
+    expect(calls).toEqual([
+      { cmd: "sh", rest: "echo a && echo b > out.txt < in.txt", owner: undefined },
+      { cmd: "sh", rest: "git clone https://github.com/x/y.git", owner: "api" },
+    ]);
+  });
+
   test("a session's name in front picks the session for `$` and `!` commands", async () => {
     await handle(dm("U1", "api: $ git status"));
     await handle(dm("U1", "w: !compact keep notes"));

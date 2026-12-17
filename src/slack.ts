@@ -12,6 +12,25 @@ export class SlackError extends Error {
 
 const FATAL = new Set(["invalid_auth", "not_authed", "token_revoked", "account_inactive", "missing_scope"]);
 
+/**
+ * Slack's message text back to what the person typed. Slack escapes `&`, `<` and `>`
+ * as entities and wraps links, channels and @here in angle brackets, so without this
+ * `$ a && b` reaches the shell as `a &amp;&amp; b`. User mentions (`<@U…>`) are kept:
+ * they are how a session can tell people apart. `&amp;` is decoded last, so a typed
+ * `&amp;lt;` stays `&lt;`.
+ */
+export function fromSlack(text: string): string {
+  return text
+    .replace(/<((?:https?|ftp):[^|>]+)(?:\|[^>]*)?>/g, "$1")
+    .replace(/<mailto:[^|>]+\|([^>]*)>/g, "$1")
+    .replace(/<mailto:([^|>]+)>/g, "$1")
+    .replace(/<#[A-Z0-9]+\|([^>]*)>/g, "#$1")
+    .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g, "@$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
 export function isFatal(err: unknown): boolean {
   return err instanceof SlackError && FATAL.has(err.code);
 }

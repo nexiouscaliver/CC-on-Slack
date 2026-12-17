@@ -2,7 +2,7 @@ import { escapeMrkdwn } from "./approve.ts";
 import { loadConfig } from "./config.ts";
 import { roots, shortPath as shortPathOf, type Control } from "./control.ts";
 import { allListeners, isLive, type Listener } from "./registry.ts";
-import { messageLink } from "./slack.ts";
+import { fromSlack, messageLink } from "./slack.ts";
 import { appendEvent } from "./spool.ts";
 
 /**
@@ -48,7 +48,7 @@ function quote(text: string): string {
 
 /** The modal for sending a Slack message to a session. */
 export function shortcutModal(p: ShortcutPayload, live: Listener[], canStart: boolean): unknown {
-  const text = (p.message?.text ?? "").slice(0, QUOTE_MAX);
+  const text = fromSlack(p.message?.text ?? "").slice(0, QUOTE_MAX);
   const options = sessionOptions(live, canStart);
   const meta = JSON.stringify({ channel: p.channel?.id, ts: p.message?.ts, author: p.message?.user, text });
   return {
