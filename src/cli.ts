@@ -198,7 +198,7 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
         last: task ? { text: task.text, outcome, at: Date.now(), link: task.link } : cur.last,
       };
     });
-    if (before?.current?.progressTs && getToken("bot")) {
+    if (before?.current && getToken("bot")) {
       await finishProgress(before, before.current, outcome, botClient());
     }
     out({ ok: !!l, outcome });

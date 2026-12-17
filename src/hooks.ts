@@ -1,9 +1,12 @@
 import { basename } from "node:path";
-import { loadListener, removeListener, updateListener, type CurrentTask, type Listener, type Outcome } from "./registry.ts";
+import { cardBlocks } from "./card.ts";
+import { loadListener, removeListener, updateListener, type ChecklistItem, type CurrentTask, type Listener, type Outcome } from "./registry.ts";
 
 /**
  * Claude Code hooks that keep Slack up to date whatever the model decides:
- * - PostToolUse: a live progress message in the task's thread, edited in place.
+ * - PostToolUse: a live progress message in the task's thread, edited in place,
+ *   with the session's todo list as a checklist. When the task ends it becomes
+ *   the task card, with Continue, Retry and Show diff buttons.
  * - Stop: an open task may not end silently. The first stop asks the model for
  *   its report; if it still has not reported, the hook posts the session's last
  *   message itself and closes the task.
@@ -15,8 +18,9 @@ import { loadListener, removeListener, updateListener, type CurrentTask, type Li
 
 export interface HookPort {
   postText(channel: string, text: string, threadTs?: string): Promise<string>;
-  update(channel: string, ts: string, text: string): Promise<void>;
+  update(channel: string, ts: string, text: string, blocks?: unknown[]): Promise<void>;
   react(channel: string, ts: string, name: string): Promise<void>;
+  postBlocks?(channel: string, blocks: unknown[], text: string, threadTs?: string): Promise<string>;
 }
 
 export interface HookInput {
@@ -24,6 +28,7 @@ export interface HookInput {
   hook_event_name?: string;
   tool_name?: string;
   tool_input?: Record<string, unknown>;
+  tool_response?: unknown;
   stop_hook_active?: boolean;
   last_assistant_message?: string;
   message?: string;
@@ -74,19 +79,86 @@ export function describeTool(name: string, input: Record<string, unknown> = {}):
 }
 
 const FINISHED = { done: "✅ *Done*", failed: "❌ *Failed*", waiting: "⏸ *Waiting on you*" } as const;
+const TODO_TOOLS = new Set(["TodoWrite", "TaskCreate", "TaskUpdate"]);
+const CHECKLIST_SHOWN = 10;
+const STATUSES = new Set(["pending", "in_progress", "completed"]);
+
+function asStatus(v: unknown): ChecklistItem["status"] | undefined {
+  return typeof v === "string" && STATUSES.has(v) ? (v as ChecklistItem["status"]) : undefined;
+}
+
+/**
+ * The checklist after one todo-tool call, or undefined when the call does not change it.
+ * TodoWrite sends the whole list; TaskCreate adds one item (its id is in the response);
+ * TaskUpdate changes or deletes one item it knows by id. Items made before this task
+ * started are unknown here and are ignored.
+ */
+export function applyChecklist(list: ChecklistItem[] | undefined, tool: string, input: Record<string, unknown> = {}, response?: unknown): ChecklistItem[] | undefined {
+  if (!TODO_TOOLS.has(tool)) return undefined;
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  if (tool === "TodoWrite") {
+    if (!Array.isArray(input.todos)) return undefined;
+    return (input.todos as Array<Record<string, unknown>>)
+      .filter((t) => str(t.content))
+      .map((t) => ({ text: clip(str(t.content), 80), active: str(t.activeForm) ? clip(str(t.activeForm), 80) : undefined, status: asStatus(t.status) ?? "pending" }));
+  }
+  if (tool === "TaskCreate") {
+    const r = response as { task?: { id?: unknown } } | undefined;
+    const text = str(input.subject);
+    if (!text) return undefined;
+    const id = r?.task?.id === undefined ? undefined : String(r.task.id);
+    return [...(list ?? []), { id, text: clip(text, 80), active: str(input.activeForm) ? clip(str(input.activeForm), 80) : undefined, status: "pending" }];
+  }
+  const id = input.taskId === undefined ? "" : String(input.taskId);
+  const i = (list ?? []).findIndex((t) => t.id !== undefined && t.id === id);
+  if (!list || i < 0) return undefined;
+  if (input.status === "deleted") return list.filter((_, j) => j !== i);
+  const cur = list[i] as ChecklistItem;
+  const next: ChecklistItem = {
+    ...cur,
+    status: asStatus(input.status) ?? cur.status,
+    text: str(input.subject) ? clip(str(input.subject), 80) : cur.text,
+    active: str(input.activeForm) ? clip(str(input.activeForm), 80) : cur.active,
+  };
+  return list.map((t, j) => (j === i ? next : t));
+}
+
+/** The checklist as lines: everything when it is short, otherwise the done items folded into one line. */
+export function checklistLines(list: ChecklistItem[] = []): string[] {
+  const line = (t: ChecklistItem) =>
+    t.status === "completed" ? `✅ ~${t.text}~` : t.status === "in_progress" ? `▶️ *${t.active ?? t.text}*` : `▫️ ${t.text}`;
+  if (list.length <= CHECKLIST_SHOWN) return list.map(line);
+  const done = list.filter((t) => t.status === "completed");
+  const open = list.filter((t) => t.status !== "completed");
+  const room = CHECKLIST_SHOWN - 1; // one line goes to the done count
+  const shown = (open.length <= room ? open : open.slice(0, room - 1)).map(line);
+  const more = open.length - shown.length;
+  return [`✅ ${done.length} done`, ...shown, ...(more > 0 ? [`… and ${more} more`] : [])];
+}
 
 export function progressText(l: Listener, task: CurrentTask, now = Date.now(), finished?: Outcome): string {
   const head = finished ? FINISHED[finished] : "🔵 *Working*";
   const lines = [`${head} · \`${l.handle}\` · ${minutes(now - task.since)} · ${task.steps ?? 0} step${task.steps === 1 ? "" : "s"}`];
   if (task.note && !finished) lines.push(`_${clip(task.note, 120)}_`);
+  if (task.checklist?.length) lines.push(...checklistLines(task.checklist));
   if (task.recent?.length && !finished) lines.push(`Latest: ${task.recent.join(" → ")}`);
   return lines.join("\n");
 }
 
-/** Edit the progress message into its final state. Safe to call when there is none. */
-export async function finishProgress(l: Listener, task: CurrentTask, outcome: Outcome, port: HookPort, now = Date.now()): Promise<void> {
-  if (!task.progressTs || task.progressTs === "pending") return;
-  await port.update(task.channel, task.progressTs, progressText(l, task, now, outcome)).catch(() => {});
+/**
+ * Turn the progress message into the task card. A finished task (done or failed)
+ * gets Continue, Retry and Show diff; one that waits on the user, or whose session
+ * closed, gets none. A finished task with no progress message gets a new card.
+ */
+export async function finishProgress(l: Listener, task: CurrentTask, outcome: Outcome, port: HookPort, now = Date.now(), opts: { buttons?: boolean } = {}): Promise<void> {
+  const text = progressText(l, task, now, outcome);
+  const buttons = (opts.buttons ?? true) && outcome !== "waiting";
+  const blocks = buttons ? cardBlocks(text, l, task) : undefined;
+  if (task.progressTs && task.progressTs !== "pending") {
+    await port.update(task.channel, task.progressTs, text, blocks).catch(() => {});
+  } else if (blocks && port.postBlocks) {
+    await port.postBlocks(task.channel, blocks, text, task.threadTs).catch(() => {});
+  }
 }
 
 export async function onPostToolUse(input: HookInput, port: HookPort, now = Date.now()): Promise<void> {
@@ -98,12 +170,19 @@ export async function onPostToolUse(input: HookInput, port: HookPort, now = Date
   const l = updateListener(sid, (cur) => {
     const t = cur.current;
     if (!t || t.waiting) return cur;
-    const next: CurrentTask = { ...t, steps: (t.steps ?? 0) + 1, recent: [...(t.recent ?? []), step].slice(-RECENT) };
+    const checklist = applyChecklist(t.checklist, input.tool_name ?? "", input.tool_input, input.tool_response);
+    const isTodo = TODO_TOOLS.has(input.tool_name ?? "");
+    const next: CurrentTask = {
+      ...t,
+      steps: isTodo ? (t.steps ?? 0) : (t.steps ?? 0) + 1,
+      recent: isTodo ? t.recent : [...(t.recent ?? []), step].slice(-RECENT),
+      ...(checklist ? { checklist } : {}),
+    };
     if (!t.progressTs) {
       post = "new";
       next.progressTs = "pending";
       next.progressAt = now;
-    } else if (t.progressTs !== "pending" && now - (t.progressAt ?? 0) >= PROGRESS_EVERY_MS) {
+    } else if (t.progressTs !== "pending" && (checklist || now - (t.progressAt ?? 0) >= PROGRESS_EVERY_MS)) {
       post = "edit";
       next.progressAt = now;
     }
@@ -182,7 +261,7 @@ export async function onSessionEnd(input: HookInput, port: HookPort): Promise<vo
     await port
       .postText(l.current.channel, `📴 *\`${l.handle}\` closed* (${input.reason ?? "session ended"}) before finishing this task.`, l.current.threadTs)
       .catch(() => {});
-    await finishProgress(l, l.current, "failed", port);
+    await finishProgress(l, l.current, "failed", port, Date.now(), { buttons: false });
   }
   removeListener(sid);
 }

@@ -18,6 +18,7 @@ import { ClaudeCli } from "./claude.ts";
 import { createControl, isSlashCommand, parseBang, type Bang, type Control } from "./control.ts";
 import { pluginDirFor } from "./plugin.ts";
 import { shellHooks } from "./shell.ts";
+import { createCardActions, type CardActions } from "./card.ts";
 import { createSurfaces, stripMention, type Surfaces } from "./surfaces.ts";
 import type { ExtraActions } from "./interact.ts";
 
@@ -125,7 +126,7 @@ export async function runDaemon(): Promise<void> {
   const onInteractive = createInteractionHandler(
     { update: (c, ts, text, blocks) => bot.update(c, ts, text, blocks), respond: respondViaUrl },
     log,
-    combineExtras(createExtraActions(bot, log), surfaces),
+    combineExtras(createExtraActions(bot, log), surfaces, createCardActions(bot, (l) => control.ensureAwake(l), log)),
   );
   pruneAsks();
   const socket = new SocketModeClient(app, { onEvent, onSlashCommand, onInteractive, log });
@@ -160,11 +161,12 @@ export function asCommand(raw: string): Bang | undefined {
   return m ? { cmd: "sh", opts: {}, rest: (m[1] as string).trim() } : undefined;
 }
 
-/** Secret and shell buttons first, then the App Home and shortcut surfaces. */
-export function combineExtras(base: ExtraActions, surfaces: Surfaces): ExtraActions {
+/** Secret and shell buttons first, then task cards, then the App Home and shortcut surfaces. */
+export function combineExtras(base: ExtraActions, surfaces: Surfaces, card?: CardActions): ExtraActions {
   return {
-    onAction: async (a, p) => (await base.onAction(a, p)) || surfaces.onAction(a, p),
+    onAction: async (a, p) => (await base.onAction(a, p)) || (card ? await card.onAction(a, p) : false) || surfaces.onAction(a, p),
     onViewSubmission: async (p) => {
+      if (card && (await card.onViewSubmission(p))) return;
       if (!(await surfaces.onViewSubmission(p))) await base.onViewSubmission(p);
     },
     onShortcut: (p) => surfaces.onShortcut(p),

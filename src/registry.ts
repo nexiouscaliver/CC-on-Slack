@@ -53,6 +53,17 @@ export interface CurrentTask {
   progressAt?: number;
   /** Set once the Stop hook has asked for a final report. */
   reportAsked?: boolean;
+  /** The session's todo list while it works on this task, from its todo tools. */
+  checklist?: ChecklistItem[];
+}
+
+export interface ChecklistItem {
+  /** The todo tool's own id (TaskCreate); none for TodoWrite, which replaces the whole list. */
+  id?: string;
+  text: string;
+  /** Present tense, shown while the item is in progress ("Running the tests"). */
+  active?: string;
+  status: "pending" | "in_progress" | "completed";
 }
 
 export type Outcome = "done" | "failed" | "waiting";
