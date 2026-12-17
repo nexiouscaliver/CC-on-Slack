@@ -4,7 +4,7 @@ import { loadAsk, newAskId, questionBlocks, questionsFallback, saveAsk, validate
 import { redeemGrant, rewriteForSecrets, sessionContext } from "./secretsHook.ts";
 import { deleteSecret, loadSecrets, Masker, secretNames, setSecret, validName } from "./vault.ts";
 import { onAskUserQuestion, onPermissionRequest, type PermissionInput } from "./approve.ts";
-import { finishProgress, onNotification, onPostToolUse, onSessionEnd, onStop, type HookInput, type HookPort } from "./hooks.ts";
+import { finishProgress, markIdle, onNotification, onPostToolUse, onPromptSubmit, onSessionEnd, onStop, type HookInput, type HookPort } from "./hooks.ts";
 import { fileURLToPath } from "node:url";
 import { confirmPairing } from "./access.ts";
 import { loadConfig, saveConfig, updateConfig } from "./config.ts";
@@ -30,7 +30,7 @@ import { Slack, SlackError } from "./slack.ts";
 import { slugify, resolveTitle } from "./titles.ts";
 import { runWatcher } from "./watch.ts";
 
-const VERSION = "0.5.1";
+const VERSION = "0.5.2";
 const MANIFEST = fileURLToPath(new URL("../slack-app-manifest.yaml", import.meta.url));
 
 function die(msg: string, code = 1): never {
@@ -277,13 +277,20 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     }
     const port = getToken("bot") ? botClient() : NO_SLACK;
     try {
+      // When this hook's process started: a background hook that started before the
+      // turn ended must not mark the session busy again.
+      const startedAt = Math.floor(performance.timeOrigin);
       switch (args[0]) {
+        case "user-prompt-submit":
+          onPromptSubmit(input, startedAt);
+          break;
         case "post-tool-use":
-          await onPostToolUse(input, port);
+          await onPostToolUse(input, port, Date.now(), startedAt);
           break;
         case "stop": {
           const d = await onStop(input, port);
           if (d.decision) out(d);
+          else if (input.session_id) markIdle(input.session_id);
           break;
         }
         case "notification":

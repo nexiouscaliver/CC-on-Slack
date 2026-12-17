@@ -33,6 +33,30 @@ export interface Listener {
   mode?: string;
   /** Managed only: a control command (stop+resume) is running; new tasks wait. */
   busyWith?: string;
+  /** What the session is doing, Slack task or not, kept by the plugin's hooks. */
+  activity?: Activity;
+}
+
+/**
+ * Busy from a prompt or a tool call until a turn really ends. `idleAt` lets a late
+ * background hook that started before the turn ended be ignored.
+ */
+export interface Activity {
+  busy: boolean;
+  since: number; // epoch ms the current stretch of work began
+  at: number; // epoch ms of the latest signal
+  idleAt?: number;
+  needsYou?: boolean; // a permission prompt or dialog is open in the terminal
+}
+
+/** A busy signal older than this is treated as idle (a session killed without its hooks). */
+export const ACTIVITY_STALE_MS = 20 * 60_000;
+
+/** What a session is doing outside any Slack task: working, waiting on you, or nothing. */
+export function terminalState(l: Listener, now = Date.now()): "working" | "needs-you" | undefined {
+  const a = l.activity;
+  if (!a?.busy || now - a.at > ACTIVITY_STALE_MS) return undefined;
+  return a.needsYou ? "needs-you" : "working";
 }
 
 export interface CurrentTask {

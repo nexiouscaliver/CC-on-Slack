@@ -22,6 +22,7 @@ import {
   moveListener,
   removeListener,
   saveListener,
+  terminalState,
   touchThread,
   updateListener,
   type Listener,
@@ -549,7 +550,7 @@ export function createControl(deps: ControlDeps) {
         const row = l.bgId ? await claude.row(l.bgId).catch(() => undefined) : undefined;
         const lines = [
           `**\`${l.handle}\`** · ${l.kind === "managed" ? `started from Slack (\`${l.bgId}\`)` : "terminal session"}`,
-          `• State: ${l.kind === "managed" ? stateOf(row) : l.current ? "🔵 working" : "🟢 idle"}${l.busyWith ? ` · running \`${l.busyWith}\`` : ""}`,
+          `• State: ${l.kind === "managed" ? stateOf(row) : l.current ? "🔵 working" : terminalState(l) === "working" ? "🔵 working in the terminal" : terminalState(l) === "needs-you" ? "🟡 needs you in the terminal" : "🟢 idle"}${l.busyWith ? ` · running \`${l.busyWith}\`` : ""}`,
           `• Folder: \`${shortPath(l.cwd)}\`${l.model ? ` · model \`${l.model}\`` : ""}${l.mode ? ` · mode \`${l.mode}\`` : ""}`,
           `• Context: ${contextLine(l)}`,
           l.current ? `• Task: ${l.current.link ? `[${clip(l.current.text, 60)}](${l.current.link})` : `"${clip(l.current.text, 60)}"`}${l.current.note ? ` (${clip(l.current.note, 80)})` : ""}` : "",

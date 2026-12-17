@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { loadConfig, updateConfig, type Config } from "./config.ts";
-import { allListeners, isLive, removeListener, type Listener } from "./registry.ts";
+import { allListeners, isLive, removeListener, terminalState, type Listener } from "./registry.ts";
 import { appendEvent } from "./spool.ts";
 import { fromSlack, messageLink } from "./slack.ts";
 import { slugify } from "./titles.ts";
@@ -114,7 +114,8 @@ export function sessionLine(l: Listener, f: Fmt, now = Date.now()): string {
     const task = l.current.link ? f.link(l.current.link, clip(l.current.text, 50)) : `"${clip(l.current.text, 50)}"`;
     state = `🔵 working ${since(now - l.current.since)} on ${task}${l.current.note ? ` (${clip(l.current.note, 60)})` : ""}`;
   } else {
-    state = "🟢 idle";
+    const t = terminalState(l, now);
+    state = t === "working" ? `🔵 working in the terminal ${since(now - (l.activity?.since ?? now))}` : t === "needs-you" ? "🟡 needs you in the terminal" : "🟢 idle";
   }
   const done = l.handled ? ` · ${l.handled} done` : "";
   const last =

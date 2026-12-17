@@ -167,9 +167,31 @@ export async function finishProgress(l: Listener, task: CurrentTask, outcome: Ou
   }
 }
 
-export async function onPostToolUse(input: HookInput, port: HookPort, now = Date.now()): Promise<void> {
+/**
+ * The session started work: a prompt in the terminal or a tool call. `startedAt` is when
+ * this hook's process started; a hook that started before the turn ended changes nothing.
+ */
+export function markBusy(sid: string, startedAt: number, now = Date.now()): void {
+  updateListener(sid, (cur) => {
+    const a = cur.activity;
+    if (a?.idleAt && a.idleAt > startedAt) return cur;
+    return { ...cur, activity: { busy: true, since: a?.busy ? a.since : now, at: now, ...(a?.idleAt ? { idleAt: a.idleAt } : {}) } };
+  });
+}
+
+/** The turn ended for real (the Stop hook let it stop). */
+export function markIdle(sid: string, now = Date.now()): void {
+  updateListener(sid, (cur) => ({ ...cur, activity: { busy: false, since: cur.activity?.since ?? now, at: now, idleAt: now } }));
+}
+
+export function onPromptSubmit(input: HookInput, startedAt: number): void {
+  if (input.session_id) markBusy(input.session_id, startedAt);
+}
+
+export async function onPostToolUse(input: HookInput, port: HookPort, now = Date.now(), startedAt = now): Promise<void> {
   const sid = input.session_id;
   if (!sid || !input.tool_name) return;
+  markBusy(sid, startedAt, now);
   const step = describeTool(input.tool_name, input.tool_input);
   let post: "new" | "edit" | null = null;
   // One read-modify-write claims the right to post, so parallel hooks never post twice.
@@ -250,6 +272,8 @@ export async function onStop(input: HookInput, port: HookPort, now = Date.now())
 export async function onNotification(input: HookInput, port: HookPort): Promise<void> {
   const sid = input.session_id;
   if (!sid || !NEEDS_YOU.has(input.notification_type ?? "")) return;
+  const at = Date.now();
+  updateListener(sid, (cur) => ({ ...cur, activity: { ...(cur.activity ?? { since: at }), busy: true, at, needsYou: true } }));
   const l = loadListener(sid);
   const task = l?.current;
   if (!l || !task) return;

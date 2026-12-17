@@ -1,7 +1,7 @@
 import { escapeMrkdwn } from "./approve.ts";
 import { loadConfig } from "./config.ts";
 import { roots, shortPath as shortPathOf, type Control } from "./control.ts";
-import { allListeners, isLive, type Listener } from "./registry.ts";
+import { allListeners, isLive, terminalState, type Listener } from "./registry.ts";
 import { fromSlack, messageLink, noPing } from "./slack.ts";
 import { appendEvent } from "./spool.ts";
 
@@ -96,7 +96,12 @@ function shortTime(ms: number): string {
 const ctx = (...texts: string[]): Block => ({ type: "context", elements: texts.map((text) => ({ type: "mrkdwn", text })) });
 
 function stateLine(l: Listener): string {
-  if (!l.current) return "⚪ *Idle*";
+  if (!l.current) {
+    const t = terminalState(l);
+    if (t === "needs-you") return `🟡 *Needs you in the terminal* · ${shortTime(l.activity?.since ?? Date.now())}`;
+    if (t === "working") return `🟢 *Working in the terminal* · ${shortTime(l.activity?.since ?? Date.now())}`;
+    return "⚪ *Idle*";
+  }
   if (l.current.waiting) return `🟡 *Waiting on you* · ${shortTime(l.current.since)}`;
   return `🟢 *Working* · ${shortTime(l.current.since)}`;
 }
