@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { route } from "../src/router.ts";
+import { route, STICKY_MS } from "../src/router.ts";
 import { THREAD_TTL_MS } from "../src/registry.ts";
 import { listener } from "./helpers.ts";
 
@@ -64,6 +64,23 @@ describe("route", () => {
     const now = Date.now();
     const owner = listener("kleem-mr-review", { threads: { "100.1": now } });
     expect(to(route("kleem-mr: stop", "100.1", [load, owner], now))).toBe("kleem-mr-review|stop");
+  });
+
+  test("no name, several sessions: the one you talked to last, for a while", () => {
+    const now = Date.now();
+    const last = { sessionId: load.sessionId, at: now - 60_000 };
+    const r = route("and now the docs", undefined, [cleo, load], now, last);
+    expect(to(r)).toBe("kleem-load-test|and now the docs");
+    expect(r.kind === "deliver" && r.sticky).toBe(true);
+    expect(route("and now the docs", undefined, [cleo, load], now, { ...last, at: now - STICKY_MS - 1 }).kind).toBe("unaddressed-many");
+  });
+
+  test("sticky never overrides a name, an ambiguous name, or a session that stopped", () => {
+    const now = Date.now();
+    const last = { sessionId: load.sessionId, at: now };
+    expect(to(route("cleo: deploy", undefined, [cleo, load], now, last))).toBe("cleo|deploy");
+    expect(route("kleem: hi", undefined, [load, review, cleo], now, last).kind).toBe("ambiguous");
+    expect(route("hello", undefined, [cleo, review], now, last).kind).toBe("unaddressed-many");
   });
 
   test("an expired thread falls back to normal routing", () => {

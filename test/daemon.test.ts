@@ -84,6 +84,18 @@ describe("message handler", () => {
       expect(bot.posts[0]!.text).toContain("kleem-load");
     });
 
+    test("after naming a session, messages with no name keep going to it", async () => {
+      saveListener(listener("alpha", { sessionId: "sess-a" }));
+      saveListener(listener("beta", { sessionId: "sess-b" }));
+      await handle(dm("U1", "beta: run the tests"));
+      await handle(dm("U1", "now fix the failures"));
+      expect(readFrom(0).events.map((e) => [e.to, e.text])).toEqual([
+        ["sess-b", "run the tests"],
+        ["sess-b", "now fix the failures"],
+      ]);
+      expect(bot.posts).toHaveLength(0);
+    });
+
     test("`sessions` and `help` are answered by the daemon itself", async () => {
       saveListener(listener("alpha", { sessionId: "sess-a" }));
       await handle(dm("U1", "sessions"));

@@ -2,7 +2,7 @@ import { slugify } from "./titles.ts";
 import { THREAD_TTL_MS, type Listener } from "./registry.ts";
 
 export type Route =
-  | { kind: "deliver"; to: Listener; body: string }
+  | { kind: "deliver"; to: Listener; body: string; sticky?: boolean }
   | { kind: "ambiguous"; candidates: Listener[] }
   | { kind: "unaddressed-many"; candidates: Listener[] }
   | { kind: "nobody" };
@@ -19,9 +19,18 @@ const ADDRESS = /^\s*@?([A-Za-z0-9][A-Za-z0-9 _-]{0,40}?)\s*:\s*([\s\S]*)$/;
  * 2. `name: text` goes to the one live session whose handle starts with `name`
  *    (an exact handle beats prefixes). Several matches: ambiguous.
  * 3. A `word:` that matches no handle is ordinary text ("Note: ...").
- * 4. No address: the only live session gets it; with several, ask which.
+ * 4. No address: the only live session gets it.
+ * 5. No address and several sessions: the one you talked to last, if that was
+ *    within STICKY_MS and it is still listening; otherwise ask which.
  */
-export function route(text: string, threadTs: string | undefined, live: Listener[], now = Date.now()): Route {
+export const STICKY_MS = 30 * 60_000;
+
+export interface LastTalked {
+  sessionId: string;
+  at: number; // epoch ms
+}
+
+export function route(text: string, threadTs: string | undefined, live: Listener[], now = Date.now(), last?: LastTalked): Route {
   const m = ADDRESS.exec(text);
   const token = m?.[1] ? slugify(m[1]) : "";
 
@@ -46,6 +55,10 @@ export function route(text: string, threadTs: string | undefined, live: Listener
   }
 
   if (live.length === 1 && live[0]) return { kind: "deliver", to: live[0], body: text };
-  if (live.length > 1) return { kind: "unaddressed-many", candidates: live };
+  if (live.length > 1) {
+    const recent = last && now - last.at < STICKY_MS ? live.find((l) => l.sessionId === last.sessionId) : undefined;
+    if (recent) return { kind: "deliver", to: recent, body: text, sticky: true };
+    return { kind: "unaddressed-many", candidates: live };
+  }
   return { kind: "nobody" };
 }

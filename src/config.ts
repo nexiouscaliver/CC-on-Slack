@@ -26,6 +26,8 @@ export interface Config {
   botUserId?: string;
   /** Each paired user's DM channel with the bot, so `/cc send` can post there. */
   dmChannels?: Record<string, string>;
+  /** Per Slack user: the session their last delivered message went to, for sticky routing. */
+  lastTalked?: Record<string, { sessionId: string; at: number }>;
   /** Folders a session started from Slack may run in (and below). Default: the home folder. */
   roots: string[];
   /** Short names for folders: `dir=api` means dirs.api. */
@@ -65,6 +67,7 @@ export const DEFAULT_CONFIG: Config = {
 
 const isRecord = (v: unknown): v is Record<string, string> =>
   !!v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string");
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
 export function loadConfig(): Config {
@@ -76,6 +79,11 @@ export function loadConfig(): Config {
     team: raw.team,
     botUserId: raw.botUserId,
     dmChannels: raw.dmChannels && typeof raw.dmChannels === "object" ? raw.dmChannels : {},
+    lastTalked: isObject(raw.lastTalked)
+      ? (Object.fromEntries(
+          Object.entries(raw.lastTalked).filter(([, v]) => isObject(v) && typeof v.sessionId === "string" && typeof v.at === "number"),
+        ) as Config["lastTalked"])
+      : {},
     roots: isStrings(raw.roots) ? raw.roots : [],
     dirs: isRecord(raw.dirs) ? raw.dirs : {},
     defaultDir: typeof raw.defaultDir === "string" ? raw.defaultDir : undefined,

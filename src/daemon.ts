@@ -288,7 +288,7 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
       }
     }
 
-    const r = route(text, ev.thread_ts, live);
+    const r = route(text, ev.thread_ts, live, Date.now(), cfg.lastTalked?.[ev.user]);
     const replyTs = ev.thread_ts ?? ev.ts;
     if (r.kind === "deliver" && mention && isSlashCommand(r.body)) {
       await bot.postMarkdown(ev.channel, dmOnly, replyTs);
@@ -311,8 +311,11 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
         link: messageLink(cfg.team?.url, ev.channel, ev.ts),
         files: ev.files?.map((f) => ({ id: f.id, name: f.name })),
       });
+      const user = ev.user;
+      const to = r.to.sessionId;
+      updateConfig((c) => ({ ...c, lastTalked: { ...c.lastTalked, [user]: { sessionId: to, at: Date.now() } } }));
       await bot.react(ev.channel, ev.ts, "eyes").catch((err) => log(`react: ${(err as Error).message}`));
-      log(`${ev.ts} -> ${r.to.handle}`);
+      log(`${ev.ts} -> ${r.to.handle}${r.sticky ? " (last talked to)" : ""}`);
       if (control) await control.ensureAwake(r.to).catch((err) => log(`wake ${r.to.handle}: ${(err as Error).message}`));
       return;
     }

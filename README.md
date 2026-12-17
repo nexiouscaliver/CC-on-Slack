@@ -127,7 +127,7 @@ Run `/cc-on-slack:setup` in a session and it walks you through these steps, or d
 | You send | Goes to |
 |---|---|
 | `my-name: <task>` | That session. Any unique beginning of the name works: `api:` for `api-tests`. |
-| `<task>` | With one session listening, that one; with several, the bot asks which |
+| `<task>` | With one session listening, that one; with several, the one you talked to in the last 30 minutes, otherwise the bot asks which |
 | a reply in a thread | The session that answered in that thread |
 | `sessions`, `status`, `help` | Answered by the bot; no session wakes |
 | `my-name: stop` | That session stops listening |
