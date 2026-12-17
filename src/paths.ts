@@ -36,4 +36,8 @@ export const paths = {
   get daemonState() {
     return join(stateDir(), "daemon.json");
   },
+  /** Attachments sent to sessions, one folder per Slack message. */
+  get files() {
+    return join(stateDir(), "files");
+  },
 };

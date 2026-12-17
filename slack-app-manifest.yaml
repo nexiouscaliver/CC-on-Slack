@@ -32,6 +32,7 @@ oauth_config:
       - im:history # read messages people send to the bot
       - reactions:write # 👀 / ✅ on your messages
       - files:write # attach reports and files to replies
+      - files:read # download files you attach, for the session
       - commands # the /cc slash command
       - im:write # open your DM with the bot for /cc send
       - app_mentions:read # @CC on Slack in a channel

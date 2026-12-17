@@ -31,6 +31,16 @@ export function fromSlack(text: string): string {
     .replace(/&amp;/g, "&");
 }
 
+/** An https address on slack.com, the only kind of address the bot token is sent to. */
+export function isSlackFileUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && (u.hostname === "slack.com" || u.hostname.endsWith(".slack.com"));
+  } catch {
+    return false;
+  }
+}
+
 export function isFatal(err: unknown): boolean {
   return err instanceof SlackError && FATAL.has(err.code);
 }
@@ -59,6 +69,34 @@ export class Slack {
       return body;
     }
     throw new SlackError(method, "rate_limited");
+  }
+
+  /**
+   * Download a file the bot can see (needs `files:read`). The token is only ever sent
+   * to an https address on slack.com, and redirects are followed by hand under the
+   * same rule, so a redirect cannot carry it to another host.
+   */
+  async download(url: string, maxBytes: number): Promise<Buffer> {
+    let next = url;
+    for (let hop = 0; hop < 4; hop++) {
+      if (!isSlackFileUrl(next)) throw new SlackError("download", "not_a_slack_url");
+      const res = await fetch(next, { headers: { Authorization: `Bearer ${this.token}` }, redirect: "manual" });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (!loc) throw new SlackError("download", `http_${res.status}`);
+        next = new URL(loc, next).toString();
+        continue;
+      }
+      if (!res.ok) throw new SlackError("download", `http_${res.status}`);
+      // Without files:read Slack answers with its sign-in page, not the file.
+      if ((res.headers.get("content-type") ?? "").startsWith("text/html")) throw new SlackError("download", "missing_scope_files_read");
+      const declared = Number(res.headers.get("content-length") ?? "0");
+      if (declared > maxBytes) throw new SlackError("download", "too_big");
+      const body = Buffer.from(await res.arrayBuffer());
+      if (body.length > maxBytes) throw new SlackError("download", "too_big");
+      return body;
+    }
+    throw new SlackError("download", "too_many_redirects");
   }
 
   authTest() {

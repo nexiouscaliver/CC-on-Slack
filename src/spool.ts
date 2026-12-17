@@ -11,7 +11,7 @@ export interface SpoolEvent {
   threadTs: string;
   text: string;
   link?: string;
-  files?: Array<{ id: string; name?: string }>;
+  files?: Array<{ id: string; name?: string; path?: string; bytes?: number; error?: string }>;
   /** Set when this event is the answer to a clickable question. */
   askId?: string;
   answers?: Array<{ question: string; multiSelect: boolean; selected: string[] }>;

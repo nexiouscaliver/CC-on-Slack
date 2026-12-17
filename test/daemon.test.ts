@@ -84,6 +84,18 @@ describe("message handler", () => {
       expect(bot.posts[0]!.text).toContain("kleem-load");
     });
 
+    test("attachments are downloaded and the session is told where they are", async () => {
+      saveListener(listener("alpha", { sessionId: "sess-a" }));
+      const files = [{ id: "F1", name: "log.txt", url_private_download: "https://files.slack.com/f/log.txt" }];
+      const withDownload = Object.assign(bot, { download: async () => Buffer.from("boom") });
+      const h = createMessageHandler(withDownload, () => {});
+      await h(dm("U1", "", { subtype: "file_share", files }));
+      const ev = readFrom(0).events[0];
+      expect(ev?.text).toContain("(no message, only attachments)");
+      expect(ev?.text).toMatch(/- log\.txt: .*log\.txt \(4 bytes\)/);
+      expect(ev?.files?.[0]).toMatchObject({ id: "F1", name: "log.txt", bytes: 4 });
+    });
+
     test("after naming a session, messages with no name keep going to it", async () => {
       saveListener(listener("alpha", { sessionId: "sess-a" }));
       saveListener(listener("beta", { sessionId: "sess-b" }));

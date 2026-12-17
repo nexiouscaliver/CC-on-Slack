@@ -13,7 +13,7 @@ export interface SlackMessageEvent {
   subtype?: string;
   bot_id?: string;
   app_id?: string;
-  files?: Array<{ id: string; name?: string; url_private_download?: string; mimetype?: string }>;
+  files?: Array<{ id: string; name?: string; url_private_download?: string; url_private?: string; mimetype?: string; size?: number }>;
 }
 
 /**

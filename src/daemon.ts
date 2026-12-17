@@ -3,6 +3,7 @@ import { openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { decideAccess, isPersonDm, issuePairing, type SlackMessageEvent } from "./access.ts";
 import { pruneAsks } from "./ask.ts";
+import { attachmentNote, pruneFiles, saveAttachments } from "./files.ts";
 import { createExtraActions, createInteractionHandler, respondViaUrl } from "./interact.ts";
 import { handleSlash, helpText, MARKDOWN, sessionsText, statusText, type SlashPayload } from "./commands.ts";
 import { loadConfig, updateConfig } from "./config.ts";
@@ -129,6 +130,7 @@ export async function runDaemon(): Promise<void> {
     combineExtras(createExtraActions(bot, log), surfaces, createCardActions(bot, (l) => control.ensureAwake(l), log)),
   );
   pruneAsks();
+  pruneFiles();
   const socket = new SocketModeClient(app, { onEvent, onSlashCommand, onInteractive, log });
 
   let lastLive = Date.now();
@@ -177,6 +179,8 @@ export function combineExtras(base: ExtraActions, surfaces: Surfaces, card?: Car
 export interface BotPort {
   postMarkdown(channel: string, markdown: string, threadTs?: string): Promise<string[]>;
   react(channel: string, ts: string, name: string): Promise<void>;
+  /** Download a Slack file with the bot token; attachments are passed by name only without it. */
+  download?(url: string, maxBytes: number): Promise<Buffer>;
 }
 
 /**
@@ -301,15 +305,18 @@ export function createMessageHandler(bot: BotPort, log: (line: string) => void, 
     }
     if (r.kind === "deliver") {
       cfg = loadConfig();
+      const saved = ev.files?.length && bot.download ? await saveAttachments(ev.files, ev.ts, (u, max) => (bot.download as NonNullable<BotPort["download"]>)(u, max)) : undefined;
+      if (saved?.some((f) => f.error)) log(`${ev.ts} attachments: ${saved.filter((f) => f.error).map((f) => `${f.name}: ${f.error}`).join("; ")}`);
+      const body = saved?.length ? `${r.body || "(no message, only attachments)"}${attachmentNote(saved)}` : r.body;
       appendEvent({
         to: r.to.sessionId,
         handle: r.to.handle,
         channel: ev.channel,
         ts: ev.ts,
         threadTs: replyTs,
-        text: r.body,
+        text: body,
         link: messageLink(cfg.team?.url, ev.channel, ev.ts),
-        files: ev.files?.map((f) => ({ id: f.id, name: f.name })),
+        files: saved ?? ev.files?.map((f) => ({ id: f.id, name: f.name })),
       });
       const user = ev.user;
       const to = r.to.sessionId;
