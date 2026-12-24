@@ -15,8 +15,14 @@ export interface SocketHandlers {
   onSlashCommand?(payload: Record<string, unknown>): unknown | Promise<unknown>;
   /** Button clicks and other interactions; acknowledged first, handled after. */
   onInteractive?(payload: Record<string, unknown>): void | Promise<void>;
+  /** Anything arrived from Slack (a message, a ping or a pong): the connection works. */
+  onAlive?(): void;
   log(line: string): void;
 }
+
+/** How often to ping Slack, and how long a silence means the connection is dead. */
+export const PING_MS = 30_000;
+export const DEAD_MS = 90_000;
 
 const SLASH_DEADLINE_MS = 2500; // Slack wants the ack within 3 seconds
 
@@ -24,7 +30,9 @@ const SLASH_DEADLINE_MS = 2500; // Slack wants the ack within 3 seconds
  * Socket Mode client on Bun's built-in WebSocket.
  *  - opens a URL with apps.connections.open (app-level token),
  *  - acknowledges every envelope at once (Slack retries unacked ones),
- *  - reconnects on `disconnect` messages and dropped sockets, with backoff.
+ *  - reconnects on `disconnect` messages and dropped sockets, with backoff,
+ *  - pings Slack and reconnects when nothing comes back: after a sleep or a network
+ *    change a connection can die without any close event ever arriving.
  */
 export class SocketModeClient {
   private ws: WebSocket | undefined;
@@ -34,6 +42,7 @@ export class SocketModeClient {
   constructor(
     private readonly appClient: Slack,
     private readonly handlers: SocketHandlers,
+    private readonly timing = { pingMs: PING_MS, deadMs: DEAD_MS },
   ) {}
 
   async start(): Promise<void> {
@@ -61,7 +70,24 @@ export class SocketModeClient {
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(url);
       this.ws = ws;
+      let lastHeard = Date.now();
+      const heard = () => {
+        lastHeard = Date.now();
+        this.handlers.onAlive?.();
+      };
+      ws.addEventListener("ping", heard);
+      ws.addEventListener("pong", heard);
+      const heartbeat = setInterval(() => {
+        const silentMs = Date.now() - lastHeard;
+        if (silentMs >= this.timing.deadMs) {
+          this.handlers.log(`socket: no sign of life from Slack for ${Math.round(silentMs / 1000)}s, reconnecting`);
+          clearInterval(heartbeat);
+          ws.terminate();
+          resolve(); // a dead socket may never fire `close`
+        } else if (ws.readyState === WebSocket.OPEN) ws.ping();
+      }, this.timing.pingMs);
       ws.onmessage = (msg) => {
+        heard();
         let env: Envelope;
         try {
           env = JSON.parse(String(msg.data)) as Envelope;
@@ -97,8 +123,14 @@ export class SocketModeClient {
           );
         }
       };
-      ws.onclose = () => resolve();
-      ws.onerror = () => reject(new Error("websocket error"));
+      ws.onclose = () => {
+        clearInterval(heartbeat);
+        resolve();
+      };
+      ws.onerror = () => {
+        clearInterval(heartbeat);
+        reject(new Error("websocket error"));
+      };
     });
   }
 }
