@@ -134,6 +134,8 @@ Run `/cc-on-slack:setup` in a session and it walks you through these steps, or d
 | `sessions`, `status`, `help` | Answered by the bot; no session wakes |
 | `my-name: stop` | That session stops listening |
 
+A session can also write to you first. Ask it in the terminal (for example "send me updates in Slack") and it starts a thread in your DM with the bot; what you answer there goes back to it.
+
 The session reacts 👀 when the message arrives and ✅, ❌ or ⏸ when it is done, failed, or waiting on you.
 
 **Sessions started from Slack, and other `!` commands** (in your DM with the bot or one of its threads; `!help` lists them all. In a channel, `@CC on Slack` carries tasks only, so nobody else sees command output)

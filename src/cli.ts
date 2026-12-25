@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { daemonPid, ensureDaemon, runDaemon, stopDaemon } from "./daemon.ts";
 import { pidAlive } from "./fsutil.ts";
+import { notify } from "./notify.ts";
 import { paths } from "./paths.ts";
 import {
   allListeners,
@@ -156,6 +157,16 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     const l = sid ? loadListener(sid) : undefined;
     if (l) saveListener(touchThread(l, threadTs));
     out({ ok: true, ts });
+  },
+
+  /** Start a new thread in the paired user's DM with markdown from stdin; replies there come back here. */
+  notify: async (args) => {
+    const [flag, to] = args;
+    if (args.length && (flag !== "--to" || !to || args.length > 2)) die("usage: cc-on-slack notify [--to <user_id>]  (markdown on stdin)", 2);
+    const text = await readStdin();
+    if (!text) die("nothing on stdin", 2);
+    const { channel, threadTs } = await notify(sessionId(), text, botClient(), to);
+    out({ ok: true, channel, thread_ts: threadTs });
   },
 
   react: async (args) => {
@@ -642,6 +653,7 @@ Session commands (run inside a Claude Code session):
   watch                        stream this session's messages (run under Monitor)
   wait-watcher [seconds]       exit 0 once a watcher serves this session
   reply <channel> <thread_ts>  post markdown from stdin as a thread reply
+  notify [--to <user_id>]      start a new thread in your DM, markdown from stdin
   react <channel> <ts> <emoji> add a reaction
   upload <channel> <thread_ts> <file> [comment]
   done                         count a finished task

@@ -2,7 +2,7 @@
 name: inbox
 description: Listen for Slack messages in this Claude Code session. `/cc-on-slack:inbox [name]` registers the session (its name defaults to the session title) so the CC on Slack bot wakes it only for messages addressed to it; each message is a task, answered in its Slack thread. Also `stop` and `status`. Use when the user wants to drive or talk to this session from Slack, start or stop listening, or see which sessions listen.
 argument-hint: "[name] | stop | status | managed"
-allowed-tools: Bash(cc-on-slack done:*), Bash(cc-on-slack react:*), Bash(cc-on-slack status:*), Bash(cc-on-slack start:*), Bash(cc-on-slack ask:*), Bash(cc-on-slack watch:*), Bash(cc-on-slack wait-watcher:*), Bash(cc-on-slack upload:*), Bash(cc-on-slack stop:*), Bash(cc-on-slack reply:*), Bash(cc-on-slack progress:*), Bash(cc-on-slack forget:*), Bash(cc-on-slack thread:*), Monitor, TaskStop
+allowed-tools: Bash(cc-on-slack done:*), Bash(cc-on-slack react:*), Bash(cc-on-slack status:*), Bash(cc-on-slack start:*), Bash(cc-on-slack ask:*), Bash(cc-on-slack watch:*), Bash(cc-on-slack wait-watcher:*), Bash(cc-on-slack upload:*), Bash(cc-on-slack stop:*), Bash(cc-on-slack reply:*), Bash(cc-on-slack notify:*), Bash(cc-on-slack progress:*), Bash(cc-on-slack forget:*), Bash(cc-on-slack thread:*), Monitor, TaskStop
 ---
 
 # CC on Slack: inbox
@@ -29,6 +29,7 @@ The bot started this session with `/cc-on-slack:inbox managed` (or `managed stop
    - that in the bot's DM they can start a message with `<handle>:`, or any unique beginning of it, or send no name at all while this is the only session listening;
    - that replies in a thread this session answered come back here;
    - that `/cc-on-slack:inbox stop` stops it.
+4. If the user asked for updates in Slack, send the first one now (see *Writing first*), so there is a thread they can answer in. Listening alone sends nothing.
 
 ## A watcher line arrives: a task for this session
 
@@ -60,6 +61,20 @@ The plugin's hooks keep the thread up to date on their own: after your first too
 ### A `[shell result]` line
 
 The user ran a shell command (`$ …`) from Slack in one of your threads, and it already finished: the line has the command, its exit code and output. Do **not** run it again. Fold it into your work: if it started something (a push, a deploy, a release), check on that and report; if it failed, say what it means for the task. Otherwise reply in one line, then `cc-on-slack done`.
+
+## Writing first (no Slack message to answer)
+
+`reply` needs a thread. When the user asked, in the terminal, for updates in Slack, start one:
+
+```bash
+cc-on-slack notify <<'CCS_NOTIFY_END'
+Started on the ticket. I will post here when the reply is ready.
+CCS_NOTIFY_END
+```
+
+- It posts in the user's DM with the bot and prints `{"ok", "channel", "thread_ts"}`. Send every later update for the same work with `cc-on-slack reply <channel> <thread_ts>`, and questions with `cc-on-slack ask`; do not start a new thread for each update.
+- What the user answers in that thread arrives as a watcher line.
+- Only use it when the user asked to hear from you in Slack. It can only reach paired users; with several paired, add `--to <user_id>`.
 
 ## Asking the user (clickable questions)
 
