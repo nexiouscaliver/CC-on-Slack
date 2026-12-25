@@ -272,7 +272,7 @@ export function handleSlash(p: SlashPayload, port: SlashPort, log: (line: string
 }
 
 /** The user's DM with the bot: remembered from pairing or their messages, else opened. */
-async function dmChannel(user: string, port: SlashPort): Promise<string> {
+export async function dmChannel(user: string, port: Pick<SlashPort, "openDm">): Promise<string> {
   const known = loadConfig().dmChannels?.[user];
   if (known) return known;
   const dm = await port.openDm(user);
