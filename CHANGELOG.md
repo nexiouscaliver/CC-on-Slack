@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **A session can write to you first.** `cc-on-slack notify` starts a new thread in your DM with the bot, and your replies there go back to that session. Before, a session could only answer in a thread you had started, so one that was asked in the terminal for updates in Slack had no way to send them. It only reaches paired users.
 
+### Fixed
+
+- The bot could stop receiving messages without noticing: a connection to Slack that died silently (nothing told the daemon it had closed) was never replaced until a restart, while replies still worked. The daemon now pings Slack every 30 seconds and opens a new connection after 90 seconds of silence.
+- A Slack API call with no answer now fails after 30 seconds instead of waiting forever.
+- `cc-on-slack doctor` reports the connection the daemon really receives on (`connection`), not only whether a new one can be opened.
+
 ## [0.5.2] - 2026-12-17
 
 ### Fixed

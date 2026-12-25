@@ -63,6 +63,8 @@ export class Slack {
   constructor(
     private readonly token: string,
     private readonly base = "https://slack.com/api",
+    /** A call with no answer fails after this long, so a dead network cannot hang the daemon. */
+    private readonly timeoutMs = 30_000,
   ) {}
 
   async call<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -71,6 +73,7 @@ export class Slack {
         method: "POST",
         headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json; charset=utf-8" },
         body: JSON.stringify(params),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
       if (res.status === 429) {
         const wait = Number(res.headers.get("retry-after") ?? "5");
