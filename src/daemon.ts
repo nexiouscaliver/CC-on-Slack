@@ -7,6 +7,7 @@ import { attachmentNote, pruneFiles, saveAttachments } from "./files.ts";
 import { createExtraActions, createInteractionHandler, respondViaUrl } from "./interact.ts";
 import { handleSlash, helpText, MARKDOWN, sessionsText, statusText, type SlashPayload } from "./commands.ts";
 import { loadConfig, updateConfig } from "./config.ts";
+import { recordConnection } from "./connection.ts";
 import { ensureDir, pidAlive } from "./fsutil.ts";
 import { paths, stateDir } from "./paths.ts";
 import { allListeners, isLive, type Listener } from "./registry.ts";
@@ -132,7 +133,17 @@ export async function runDaemon(): Promise<void> {
   pruneAsks();
   pruneFiles();
   pruneCards();
-  const socket = new SocketModeClient(app, { onEvent, onSlashCommand, onInteractive, log });
+  let recorded = 0;
+  const onAlive = () => {
+    if (Date.now() - recorded < 10_000) return;
+    recorded = Date.now();
+    try {
+      recordConnection(process.pid);
+    } catch (err) {
+      log(`connection state: ${(err as Error).message}`); // a full disk must not stop the daemon
+    }
+  };
+  const socket = new SocketModeClient(app, { onEvent, onSlashCommand, onInteractive, onAlive, log });
 
   let lastLive = Date.now();
   const idle = setInterval(() => {

@@ -8,6 +8,7 @@ import { finishProgress, markIdle, onNotification, onPostToolUse, onPromptSubmit
 import { fileURLToPath } from "node:url";
 import { confirmPairing } from "./access.ts";
 import { loadConfig, saveConfig, updateConfig } from "./config.ts";
+import { connectionReport } from "./connection.ts";
 import { expandHome, roots } from "./control.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -608,12 +609,15 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     }
     const pid = daemonPid();
     report.daemon = pid ? `running (pid ${pid})` : "stopped";
+    const connection = pid ? connectionReport(pid) : undefined;
+    if (connection) report.connection = connection.text;
     const cfg = loadConfig();
     report.access = `${cfg.policy}, ${cfg.allowlist.length} allowed`;
     const fixes: string[] = [];
     if (!bot) fixes.push(`bot token missing: \`cc-on-slack set-token bot\` or ${tokenEnvNames.bot}`);
     if (!app) fixes.push(`app token missing: \`cc-on-slack set-token app\` or ${tokenEnvNames.app}`);
     if (String(report.socketMode ?? "").startsWith("failed")) fixes.push("enable Socket Mode and use an app-level token with connections:write");
+    if (connection && !connection.ok) fixes.push("the daemon is not hearing from Slack: `cc-on-slack daemon restart`");
     if (cfg.allowlist.length === 0) fixes.push("nobody is paired yet: DM the bot, then run `cc-on-slack pair <code>`");
     report.fixes = fixes.length ? fixes : ["none"];
     out(report);

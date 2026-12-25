@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The bot could stop receiving messages without noticing: a connection to Slack that died silently (nothing told the daemon it had closed) was never replaced until a restart, while replies still worked. The daemon now pings Slack every 30 seconds and opens a new connection after 90 seconds of silence.
+- A Slack API call with no answer now fails after 30 seconds instead of waiting forever.
+- `cc-on-slack doctor` reports the connection the daemon really receives on (`connection`), not only whether a new one can be opened.
+
 ## [0.5.2] - 2026-12-17
 
 ### Fixed
